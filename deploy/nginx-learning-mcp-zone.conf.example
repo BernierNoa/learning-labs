@@ -1,0 +1,2 @@
+# À installer dans /etc/nginx/conf.d/learning-mcp.conf (contexte http) : débit maximal sur /learning/mcp.
+limit_req_zone $binary_remote_addr zone=ll_mcp:10m rate=60r/m;

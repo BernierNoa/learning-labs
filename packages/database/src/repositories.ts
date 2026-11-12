@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import {
   canTransitionProject, canTransitionRun, DEFAULT_PROFILE, STEP_PROJECT_STATES,
   agentEventSchema, platformEventSchema, runResultSchema, planContentSchema,
@@ -38,6 +38,10 @@ export type Repositories = ReturnType<typeof createRepositories>;
 export function createRepositories(db: Db) {
   // ---------- Utilisateurs ----------
   const users = {
+    findByEmail(email: string) {
+      const r = one(db, 'SELECT id, email, display_name FROM users WHERE email = ? ORDER BY created_at LIMIT 1', email);
+      return r ? { id: r.id as string, email: r.email as string, displayName: r.display_name as string } : undefined;
+    },
     upsert(externalId: string, email: string, displayName: string) {
       const t = now();
       const existing = one(db, 'SELECT * FROM users WHERE external_id = ?', externalId);
@@ -48,6 +52,34 @@ export function createRepositories(db: Db) {
       const id = randomUUID();
       run(db, 'INSERT INTO users (id, external_id, email, display_name, created_at, last_seen_at) VALUES (?,?,?,?,?,?)', id, externalId, email, displayName, t, t);
       return { id, email, displayName };
+    },
+  };
+
+  // ---------- Jetons d'API (MCP) ----------
+  const hashToken = (t: string) => createHash('sha256').update(t).digest('hex');
+  const tokenDto = (r: Row) => ({
+    id: r.id as string, userId: r.user_id as string, name: r.name as string, scope: r.scope as 'read' | 'write',
+    createdAt: r.created_at as string, expiresAt: r.expires_at as string | null, lastUsedAt: r.last_used_at as string | null, revokedAt: r.revoked_at as string | null,
+  });
+  const tokens = {
+    /** Crée un jeton ; la valeur en clair n'est retournée qu'ici. */
+    create(userId: string, name: string, scope: 'read' | 'write', expiresAt: string | null = null) {
+      const token = `ll_${randomBytes(32).toString('base64url')}`;
+      const id = randomUUID();
+      run(db, 'INSERT INTO api_tokens (id, user_id, name, token_hash, scope, created_at, expires_at) VALUES (?,?,?,?,?,?,?)', id, userId, name, hashToken(token), scope, now(), expiresAt);
+      return { token, record: tokenDto(one(db, 'SELECT * FROM api_tokens WHERE id = ?', id)!) };
+    },
+    /** Retourne le propriétaire et la portée si le jeton est valide (non révoqué, non expiré). */
+    verify(rawToken: string) {
+      if (!/^ll_[A-Za-z0-9_-]{43}$/.test(rawToken)) return undefined;
+      const r = one(db, 'SELECT * FROM api_tokens WHERE token_hash = ?', hashToken(rawToken));
+      if (!r || r.revoked_at || (r.expires_at && r.expires_at < now())) return undefined;
+      if (!r.last_used_at || Date.parse(r.last_used_at) < Date.now() - 60_000) run(db, 'UPDATE api_tokens SET last_used_at = ? WHERE id = ?', now(), r.id);
+      return { tokenId: r.id as string, userId: r.user_id as string, scope: r.scope as 'read' | 'write', name: r.name as string };
+    },
+    list() { return q(db, 'SELECT * FROM api_tokens ORDER BY created_at DESC').map(tokenDto); },
+    revoke(id: string): boolean {
+      return Number(run(db, 'UPDATE api_tokens SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL', now(), id).changes) > 0;
     },
   };
 
@@ -503,5 +535,5 @@ export function createRepositories(db: Db) {
     },
   };
 
-  return { users, projects, documents, profiles, questions, plans, runs, events, ingest, siteVersions, progress, db };
+  return { users, tokens, projects, documents, profiles, questions, plans, runs, events, ingest, siteVersions, progress, db };
 }
