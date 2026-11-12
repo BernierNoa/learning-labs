@@ -1,16 +1,22 @@
 [Unit]
-Description=Learning Labs API
+Description=Learning Labs API (server.noabernier.fr/learning)
 After=network.target
 
 [Service]
-User=learninglabs
-WorkingDirectory=/opt/learning-labs
-EnvironmentFile=/etc/learning-labs/env
-ExecStart=/usr/bin/node apps/api/dist/main.js
-Restart=on-failure
+Type=simple
+User=noa
+Group=noa
+WorkingDirectory=/home/noa/services/learning-labs
+ExecStart=/usr/bin/node --disable-warning=ExperimentalWarning apps/api/dist/main.js
+Restart=always
+RestartSec=3
 NoNewPrivileges=true
-ProtectSystem=strict
-ReadWritePaths=/var/lib/learning-labs
+PrivateTmp=true
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+MemoryMax=512M
 
 [Install]
 WantedBy=multi-user.target
