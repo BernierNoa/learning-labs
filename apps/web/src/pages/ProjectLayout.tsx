@@ -1,8 +1,8 @@
 import { useState } from 'react';
-import { NavLink, Navigate, Route, Routes, useNavigate, useParams } from 'react-router-dom';
+import { Link, NavLink, Navigate, Route, Routes, useNavigate, useParams } from 'react-router-dom';
 import { api } from '../api';
 import { useAsync } from '../hooks';
-import { PROJECT_STATE_LABELS } from '../labels';
+import { PROJECT_STATE_LABELS, projectNextStep } from '../labels';
 import { ErrorBox, Loading } from '../ui';
 import { DocumentsStep } from './DocumentsStep';
 import { LearnStep } from './LearnStep';
@@ -30,7 +30,8 @@ export function ProjectLayout() {
 
   return (
     <>
-      <div style={{ display: 'flex', justifyContent: 'space-between', gap: 16, flexWrap: 'wrap', alignItems: 'flex-start' }}>
+      <Link className="back-link" to="/">← Projets</Link>
+      <div className="project-heading" style={{ display: 'flex', justifyContent: 'space-between', gap: 16, flexWrap: 'wrap', alignItems: 'flex-start' }}>
         <div>
           {editing ? (
             <form onSubmit={(e) => { e.preventDefault(); rename(); }} style={{ display: 'flex', gap: 8 }}>
@@ -49,27 +50,31 @@ export function ProjectLayout() {
         </div>
         <div style={{ display: 'flex', gap: 8 }}>
           <button className="btn secondary sm" onClick={() => { setName(project.name); setEditing(true); }}>Renommer</button>
-          <button className="btn danger sm" onClick={archive}>Archiver</button>
+          <button className="btn secondary sm" onClick={archive}>Archiver</button>
         </div>
       </div>
       {msg && <ErrorBox message={msg} />}
 
+      <div className="project-workspace">
       <nav aria-label="Étapes du projet">
         <ol className="steps">
-          <li><NavLink to="documents">1. Documents</NavLink></li>
-          <li><NavLink to="apprentissage">2. Ta façon d’apprendre</NavLink></li>
-          <li><NavLink to="plan">3. Le plan</NavLink></li>
-          <li><NavLink to="site">4. Le site</NavLink></li>
+          <li><NavLink to="documents">Documents <span>{project.documentCount}</span></NavLink></li>
+          <li><NavLink to="apprentissage">Profil d’apprentissage</NavLink></li>
+          <li><NavLink to="plan">Plan pédagogique</NavLink></li>
+          <li><NavLink to="site">Aperçu du site</NavLink></li>
         </ol>
       </nav>
 
+      <div className="workspace-content">
       <Routes>
-        <Route index element={<Navigate to="documents" replace />} />
+        <Route index element={<Navigate to={projectNextStep(project).path} replace />} />
         <Route path="documents" element={<DocumentsStep projectId={id} />} />
         <Route path="apprentissage" element={<LearnStep projectId={id} onChange={reload} />} />
         <Route path="plan" element={<PlanStep projectId={id} onChange={reload} />} />
         <Route path="site" element={<SiteStep projectId={id} state={project.state} onChange={reload} />} />
       </Routes>
+      </div>
+      </div>
     </>
   );
 }
