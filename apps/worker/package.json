@@ -1,0 +1,15 @@
+{
+  "name": "@learning-labs/worker",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch src/main.ts",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@learning-labs/agent-adapters": "*",
+    "@learning-labs/contracts": "*",
+    "@learning-labs/database": "*"
+  }
+}

@@ -1,0 +1,43 @@
+// RÉSERVÉ AUX TESTS : jamais enregistré dans le registre de production.
+import type { ProviderId } from '@learning-labs/contracts';
+import type { AgentAdapter, AgentEventSink, AgentOutcome, AgentResumeRequest, AgentStartRequest, SkillCheckRequest } from './types';
+
+export class ScriptedAdapter implements AgentAdapter {
+  readonly label = 'Scripted (tests)';
+  readonly supportedSteps = ['analyse', 'plan', 'prototype', 'generation', 'verification', 'revision'] as const;
+  cancelled: string[] = [];
+  constructor(
+    public readonly id: ProviderId,
+    private script: (req: AgentStartRequest, sink: AgentEventSink) => Promise<AgentOutcome>,
+  ) {}
+  async checkAvailability() { return { id: this.id, label: this.label, available: true, reason: null }; }
+  skillChecks: string[] = [];
+  skillPresent = true;
+  async ensureSkill(req: SkillCheckRequest) {
+    this.skillChecks.push(req.skillName);
+    return this.skillPresent ? { present: true, installed: false } : { present: false, installed: req.source !== null };
+  }
+  start(req: AgentStartRequest, sink: AgentEventSink) { return this.script(req, sink); }
+  resume(req: AgentResumeRequest, sink: AgentEventSink) { return this.script(req, sink); }
+  async cancel(runId: string) { this.cancelled.push(runId); }
+}
+
+/** Faux binaire `claude` (script Node) : comportement piloté par FAKE_SCENARIO. Réservé aux tests. */
+export const FAKE_CLAUDE_SCRIPT = `#!/usr/bin/env node
+const fs = require('fs');
+const a = process.argv.slice(2);
+if (a[0] === '--version') { console.log('0.0.0-fake'); process.exit(0); }
+if (a[0] === 'auth') { console.log(JSON.stringify({ loggedIn: process.env.FAKE_LOGGED_IN !== '0' })); process.exit(0); }
+const sc = process.env.FAKE_SCENARIO;
+console.log(JSON.stringify({ type: 'system', subtype: 'init', session_id: 'sess-42' }));
+fs.writeFileSync('args.txt', JSON.stringify(a));
+const ok = { summary: 'analyse faite', validation: { passed: true, checks: [{ name: 'lecture', passed: true }] }, artifacts: [] };
+const q = { type: 'question.requested', payload: { questionId: 'q1', kind: 'texte_libre', prompt: 'Objectif ?', options: [] } };
+if (sc === 'complete') { fs.writeFileSync('result.json', JSON.stringify(ok)); }
+else if (sc === 'question') { fs.appendFileSync('events.jsonl', JSON.stringify(q) + '\\n'); }
+else if (sc === 'bad-event') { fs.appendFileSync('events.jsonl', '{"type":"inconnu"}\\n'); fs.writeFileSync('result.json', JSON.stringify(ok)); }
+else if (sc === 'fail') { console.error('boum'); process.exit(3); }
+else if (sc === 'hang') { setInterval(() => {}, 1000); return; }
+else if (sc === 'nothing') { }
+console.log(JSON.stringify({ type: 'result', is_error: false, result: 'ok', session_id: 'sess-42' }));
+`;

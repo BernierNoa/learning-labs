@@ -1,0 +1,119 @@
+import { mkdir } from 'node:fs/promises';
+import { join, resolve } from 'node:path';
+import { ConnectorNotConfiguredError, type AdapterRegistry, type AgentContext, type AgentEventSink } from '@learning-labs/agent-adapters';
+import { CONNECTOR_NOT_CONFIGURED_MESSAGE, type PlatformConfig, type RunDto } from '@learning-labs/contracts';
+import type { Repositories } from '@learning-labs/database';
+
+export type WorkerDeps = {
+  config: PlatformConfig;
+  repos: Repositories;
+  adapters: AdapterRegistry;
+  workerId: string;
+  log?: (msg: string) => void;
+};
+
+function buildContext(repos: Repositories, projectId: string): AgentContext {
+  const { id: _id, ...rest } = repos.db.prepare('SELECT id, name FROM projects WHERE id = ?').get(projectId) as { id: string; name: string };
+  const { projectId: _p, updatedAt: _u, ...profile } = repos.profiles.get(projectId);
+  return {
+    projectId,
+    projectName: rest.name,
+    profile,
+    documents: repos.documents.list(projectId).map((d) => ({ id: d.id, originalName: d.originalName, type: d.type, sha256: d.sha256 })),
+    answeredQuestions: repos.questions.list(projectId).filter((q) => q.status === 'repondue').map((q) => ({ id: q.id, prompt: q.prompt, answer: q.answer })),
+    currentPlan: repos.plans.latest(projectId)?.content ?? null,
+  };
+}
+
+/** Exécute une tâche réservée jusqu'à son état final. */
+export async function processRun(deps: WorkerDeps, run: RunDto): Promise<void> {
+  const { repos, adapters, config, workerId } = deps;
+  const adapter = adapters.get(run.provider);
+  const status = adapter ? await adapter.checkAvailability() : undefined;
+  if (!adapter || !status?.available) {
+    repos.runs.fail(run.id, 'CONNECTOR_NOT_CONFIGURED', CONNECTOR_NOT_CONFIGURED_MESSAGE);
+    return;
+  }
+
+  const abort = new AbortController();
+  let lostLease = false;
+  const beat = setInterval(() => {
+    if (!repos.runs.heartbeat(run.id, workerId)) { lostLease = true; abort.abort(); return; }
+    if (repos.runs.cancelRequested(run.id)) abort.abort();
+  }, config.worker.heartbeatMs);
+
+  const sink: AgentEventSink = {
+    emit: (event) => { repos.ingest.agentEvent(run.id, event); },
+    recordSession: (sessionId) => repos.runs.recordSession(run.id, sessionId),
+  };
+
+  try {
+    const workspaceDir = resolve(config.workspacesDir, run.id);
+    await mkdir(workspaceDir, { recursive: true, mode: 0o700 }); // l'adaptateur en transfère la propriété à l'utilisateur de l'agent
+    const skill = await adapter.ensureSkill({ skillName: config.skill.name, source: config.skill.source, workspaceDir, signal: abort.signal });
+    repos.ingest.platformEvent(run.id, { type: 'run.skill_checked', payload: { skill: config.skill.name, present: skill.present, installed: skill.installed, detail: skill.detail ?? null } });
+    if (!skill.present && !skill.installed) {
+      repos.runs.fail(run.id, 'SKILL_UNAVAILABLE', config.skill.source ? `Skill « ${config.skill.name} » non installé` : `Skill « ${config.skill.name} » absent et aucune source de téléchargement configurée (AGENT_SKILL_SOURCE)`);
+      return;
+    }
+    const startReq = {
+      runId: run.id,
+      step: run.step,
+      workspaceDir: join(workspaceDir),
+      context: buildContext(repos, run.projectId),
+      documentFiles: repos.documents.list(run.projectId).flatMap((d) => {
+        const rel = repos.documents.getStoragePath(run.projectId, d.id);
+        return rel ? [{ id: d.id, originalName: d.originalName, sourcePath: resolve(config.dataDir, rel) }] : [];
+      }),
+      guide: { version: run.guideVersion, digest: run.guideDigest },
+      signal: abort.signal,
+    };
+    // Reprise : contexte explicite (réponses de l'utilisateur), jamais la seule mémoire de l'agent.
+    const outcome = run.resumeCount > 0
+      ? await adapter.resume({ ...startReq, externalSessionId: run.externalSessionId, newAnswers: repos.runs.answersForRun(run.id) }, sink)
+      : await adapter.start(startReq, sink);
+
+    if (lostLease) return; // la tâche a été reprise/déclarée interrompue ailleurs
+    if (repos.runs.cancelRequested(run.id) || abort.signal.aborted) {
+      await adapter.cancel(run.id, repos.runs.get(run.id)?.externalSessionId ?? null);
+      repos.runs.finalizeCancel(run.id);
+    } else if (outcome.kind === 'completed') {
+      repos.runs.complete(run.id, outcome.result); // conformité au contrat vérifiée ici
+    } else if (outcome.kind === 'awaiting_user') {
+      repos.runs.setAwaitingUser(run.id);
+    } else {
+      repos.runs.fail(run.id, outcome.code, outcome.message);
+    }
+  } catch (err) {
+    if (lostLease) return;
+    if (repos.runs.cancelRequested(run.id)) {
+      repos.runs.finalizeCancel(run.id);
+    } else if (err instanceof ConnectorNotConfiguredError) {
+      repos.runs.fail(run.id, 'CONNECTOR_NOT_CONFIGURED', CONNECTOR_NOT_CONFIGURED_MESSAGE);
+    } else {
+      repos.runs.fail(run.id, 'ADAPTER_ERROR', err instanceof Error ? err.message : String(err));
+    }
+  } finally {
+    clearInterval(beat);
+  }
+}
+
+/** Un tour de boucle : détecte les tâches interrompues puis réserve et traite au plus une tâche. */
+export async function tick(deps: WorkerDeps): Promise<'idle' | 'processed'> {
+  for (const r of deps.repos.runs.reapStale(deps.config.worker.staleAfterMs)) {
+    deps.log?.(`Tâche interrompue détectée : ${r.id}`);
+  }
+  const run = deps.repos.runs.claimNext(deps.workerId);
+  if (!run) return 'idle';
+  deps.log?.(`Tâche réservée : ${run.id} (${run.step}/${run.provider})`);
+  await processRun(deps, run);
+  return 'processed';
+}
+
+export async function runLoop(deps: WorkerDeps, signal: AbortSignal): Promise<void> {
+  while (!signal.aborted) {
+    let result: 'idle' | 'processed' = 'idle';
+    try { result = await tick(deps); } catch (err) { deps.log?.(`Erreur du worker : ${(err as Error).message}`); }
+    if (result === 'idle') await new Promise((r) => setTimeout(r, deps.config.worker.pollMs));
+  }
+}

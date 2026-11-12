@@ -1,0 +1,152 @@
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync, existsSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { loadPlatformConfig, type AgentEvent } from '@learning-labs/contracts';
+import { FAKE_CLAUDE_SCRIPT as FAKE } from '../src/testing';
+import { ClaudeCodeAdapter, buildPrompt, lookupUser, type AgentEventSink, type AgentStartRequest } from '../src';
+
+const dirs: string[] = [];
+const tmp = () => { const d = mkdtempSync(join(tmpdir(), 'll-cc-')); dirs.push(d); return d; };
+afterEach(() => { for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }); });
+
+
+function setup(extra: Record<string, string> = {}, env: Record<string, string> = {}) {
+  const root = tmp();
+  const bin = join(root, 'claude');
+  writeFileSync(bin, FAKE); chmodSync(bin, 0o755);
+  const cfg = loadPlatformConfig({ NODE_ENV: 'test', DATA_DIR: root, AGENT_PROVIDER: 'claude_code', CLAUDE_BIN: bin, ...env });
+  const adapter = new ClaudeCodeAdapter(cfg, { allowRoot: true, extraEnv: extra, pollMs: 50 });
+  const workspaceDir = join(root, 'ws'); mkdirSync(workspaceDir);
+  const src = join(root, 'cours.md'); writeFileSync(src, '# Cours');
+  const events: AgentEvent[] = []; const sessions: string[] = [];
+  const sink: AgentEventSink = { emit: (e) => { events.push(e); }, recordSession: (s) => { sessions.push(s); } };
+  const ac = new AbortController();
+  const req: AgentStartRequest = {
+    runId: 'r1', step: 'analyse', workspaceDir, guide: { version: 'v1', digest: null }, signal: ac.signal,
+    context: { projectId: 'p', projectName: 'P', profile: {} as never, documents: [], answeredQuestions: [], currentPlan: null },
+    documentFiles: [{ id: 'abcdef12-0000', originalName: '../cours.md', sourcePath: src }],
+  };
+  return { adapter, req, sink, events, sessions, ac, workspaceDir, root };
+}
+
+describe('ClaudeCodeAdapter', () => {
+  it('est indisponible tant que AGENT_PROVIDER n\'est pas claude_code', async () => {
+    const cfg = loadPlatformConfig({ NODE_ENV: 'test' });
+    expect((await new ClaudeCodeAdapter(cfg).checkAvailability())).toMatchObject({ available: false, reason: 'Connecteur non configuré' });
+  });
+
+  it('détecte l\'absence de connexion et la connexion valide', async () => {
+    expect(await setup({ FAKE_LOGGED_IN: '0' }).adapter.checkAvailability()).toMatchObject({ available: false, reason: expect.stringContaining('claude login') });
+    expect(await setup().adapter.checkAvailability()).toMatchObject({ available: true, reason: null });
+  });
+
+  it('refuse de lancer un agent en root sans utilisateur dédié', async () => {
+    const root = tmp();
+    const cfg = loadPlatformConfig({ NODE_ENV: 'test', AGENT_PROVIDER: 'claude_code', CLAUDE_BIN: join(root, 'x') });
+    if (process.getuid?.() === 0) {
+      const res = await new ClaudeCodeAdapter(cfg).checkAvailability();
+      expect(res.available).toBe(false);
+      expect(res.reason).toContain('AGENT_RUN_AS_USER');
+    }
+    const bad = loadPlatformConfig({ NODE_ENV: 'test', AGENT_PROVIDER: 'claude_code', AGENT_RUN_AS_USER: 'root' });
+    expect((await new ClaudeCodeAdapter(bad).checkAvailability()).reason).toContain('root');
+  });
+
+  it('exécute, enregistre la session, copie les sources et renvoie le résultat', async () => {
+    const t = setup({ FAKE_SCENARIO: 'complete' });
+    const out = await t.adapter.start(t.req, t.sink);
+    expect(out).toMatchObject({ kind: 'completed', result: { summary: 'analyse faite' } });
+    expect(t.sessions).toContain('sess-42');
+    expect(existsSync(join(t.workspaceDir, 'sources', 'abcdef12-cours.md'))).toBe(true); // nom d'origine assaini
+    const args = JSON.parse(readFileSync(join(t.workspaceDir, 'args.txt'), 'utf8')) as string[];
+    expect(args).toContain('--allowedTools');
+    expect(args.join(' ')).not.toContain('Bash');
+    expect(args).not.toContain('--dangerously-skip-permissions');
+  });
+
+  it('transforme une question en événement puis attend l\'utilisateur', async () => {
+    const t = setup({ FAKE_SCENARIO: 'question' });
+    expect(await t.adapter.start(t.req, t.sink)).toEqual({ kind: 'awaiting_user' });
+    expect(t.events.map((e) => e.type)).toEqual(['question.requested']);
+  });
+
+  it('reprend la session avec les réponses', async () => {
+    const t = setup({ FAKE_SCENARIO: 'complete' });
+    const out = await t.adapter.resume({ ...t.req, externalSessionId: 'sess-42', newAnswers: [{ questionId: 'q1', answer: 'x' }] }, t.sink);
+    expect(out.kind).toBe('completed');
+    expect(JSON.parse(readFileSync(join(t.workspaceDir, 'args.txt'), 'utf8'))).toEqual(expect.arrayContaining(['--resume', 'sess-42']));
+    expect(JSON.parse(readFileSync(join(t.workspaceDir, 'context.json'), 'utf8')).newAnswers).toHaveLength(1);
+  });
+
+  it('rejette un événement hors contrat, un code de sortie non nul et l\'absence de résultat', async () => {
+    const bad = setup({ FAKE_SCENARIO: 'bad-event' });
+    expect(await bad.adapter.start(bad.req, bad.sink)).toMatchObject({ kind: 'failed', code: 'PROTOCOL_ERROR' });
+    const fail = setup({ FAKE_SCENARIO: 'fail' });
+    expect(await fail.adapter.start(fail.req, fail.sink)).toMatchObject({ kind: 'failed', code: 'AGENT_ERROR', message: 'boum' });
+    const none = setup({ FAKE_SCENARIO: 'nothing' });
+    expect(await none.adapter.start(none.req, none.sink)).toMatchObject({ kind: 'failed', code: 'NO_RESULT' });
+  });
+
+  it('refuse explicitement une étape non prise en charge, sans lancer l\'agent', async () => {
+    const t = setup({ FAKE_SCENARIO: 'complete' });
+    expect(await t.adapter.start({ ...t.req, step: 'generation' }, t.sink)).toMatchObject({ kind: 'failed', code: 'STEP_NOT_SUPPORTED' });
+    expect(existsSync(join(t.workspaceDir, 'args.txt'))).toBe(false);
+  });
+
+  it('interrompt l\'agent à l\'annulation', async () => {
+    const t = setup({ FAKE_SCENARIO: 'hang' });
+    const p = t.adapter.start(t.req, t.sink);
+    setTimeout(() => t.ac.abort(), 300);
+    expect(await p).toMatchObject({ kind: 'failed', code: 'CANCELLED' });
+  });
+
+  it('arrête l\'agent au délai maximal', async () => {
+    const t = setup({ FAKE_SCENARIO: 'hang' }, { AGENT_TIMEOUT_MS: '1000' });
+    expect(await t.adapter.start(t.req, t.sink)).toMatchObject({ kind: 'failed', code: 'TIMEOUT' });
+  });
+
+  it('ensureSkill : présent = rien à télécharger ; absent sans source = signalé', async () => {
+    const t = setup({ HOME: '/nope' });
+    const home = tmp();
+    mkdirSync(join(home, '.claude/skills/build-learning-sites'), { recursive: true });
+    writeFileSync(join(home, '.claude/skills/build-learning-sites/SKILL.md'), '# skill');
+    const withSkill = new ClaudeCodeAdapter(loadPlatformConfig({ NODE_ENV: 'test', AGENT_PROVIDER: 'claude_code' }), { allowRoot: true });
+    const prev = process.env.HOME; process.env.HOME = home;
+    try {
+      expect(await withSkill.ensureSkill({ skillName: 'build-learning-sites', source: null, workspaceDir: t.workspaceDir, signal: t.ac.signal })).toEqual({ present: true, installed: false });
+      expect(await withSkill.ensureSkill({ skillName: 'autre-skill', source: null, workspaceDir: t.workspaceDir, signal: t.ac.signal })).toMatchObject({ present: false, installed: false });
+    } finally { process.env.HOME = prev; }
+  });
+});
+
+describe('utilitaires', () => {
+  it('lookupUser lit /etc/passwd sans shell et refuse les noms invalides', async () => {
+    const f = join(tmp(), 'passwd');
+    writeFileSync(f, 'root:x:0:0::/root:/bin/bash\nnoa:x:1001:1001::/home/noa:/bin/bash\n');
+    expect(await lookupUser('noa', f)).toEqual({ name: 'noa', uid: 1001, gid: 1001, home: '/home/noa' });
+    expect(await lookupUser('inconnu', f)).toBeNull();
+    expect(await lookupUser('noa; rm -rf /', f)).toBeNull();
+  });
+  it('le prompt cite le skill, le guide et interdit les questions en conversation', () => {
+    const p = buildPrompt({ step: 'analyse', guide: { version: 'v1', digest: 'abc' } }, false);
+    expect(p).toContain('build-learning-sites'); expect(p).toContain('empreinte abc'); expect(p).toContain('Ne pose JAMAIS de question');
+  });
+});
+
+describe('normalizeEvent', () => {
+  it('ramène un événement sans enveloppe payload au format attendu', async () => {
+    const { normalizeEvent } = await import('../src');
+    expect(normalizeEvent({ type: 'plan.proposed', plan: { modules: [] }, rationale: 'x' })).toEqual({ type: 'plan.proposed', payload: { plan: { modules: [] }, rationale: 'x' } });
+    const full = { type: 'run.failed', payload: { code: 'a', message: 'b' } };
+    expect(normalizeEvent(full)).toBe(full);
+  });
+});
+
+describe('consigne', () => {
+  it('liste les valeurs autorisées du contrat (types d\'activité, genres de question)', () => {
+    const p = buildPrompt({ step: 'plan', guide: { version: null, digest: null } }, false);
+    for (const v of ['lecture', 'exercice', 'quiz', 'experience', 'projet', 'choix_unique', 'choix_multiple', 'texte_libre']) expect(p).toContain(v);
+    expect(p).toContain('"payload"');
+  });
+});
