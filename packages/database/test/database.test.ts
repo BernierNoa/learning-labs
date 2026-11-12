@@ -1,0 +1,175 @@
+import { describe, expect, it } from 'vitest';
+import { memoryRepos, validResult } from './helpers';
+import { migrate, openDatabase, MIGRATIONS } from '../src';
+
+describe('migrations', () => {
+  it('sont idempotentes et détectent une migration modifiée', () => {
+    const db = openDatabase(':memory:');
+    expect(migrate(db)).toEqual(MIGRATIONS.map((m) => m.id));
+    expect(migrate(db)).toEqual([]);
+    expect(() => migrate(db, [{ id: MIGRATIONS[0]!.id, sql: 'SELECT 1' }])).toThrow(/modifiée/);
+  });
+});
+
+describe('projet et profil', () => {
+  it('persistent après réouverture des dépôts', () => {
+    const { repos, alice, db } = memoryRepos();
+    const p = repos.projects.create(alice.id, 'Probas', 'Cours L2');
+    repos.profiles.update(p.id, { objective: 'Réussir le partiel', tone: 'direct', analogyInterests: ['football'] });
+    repos.profiles.update(p.id, { difficulty: undefined, difficulties: 'Les dénombrements' } as never);
+    const again = (repos.profiles.get(p.id));
+    expect(again).toMatchObject({ objective: 'Réussir le partiel', tone: 'direct', difficulties: 'Les dénombrements', analogyInterests: ['football'] });
+    expect(repos.projects.get(alice.id, p.id)?.name).toBe('Probas');
+    db.close();
+  });
+
+  it('sépare préférences déclarées et hypothèses IA', () => {
+    const { repos, alice } = memoryRepos();
+    const p = repos.projects.create(alice.id, 'X', '');
+    repos.profiles.addHypothesis(p.id, null, 'declaredLevel', 'probablement débutant');
+    expect(repos.profiles.get(p.id).declaredLevel).toBe('');
+    expect(repos.profiles.listHypotheses(p.id)).toHaveLength(1);
+  });
+
+  it('archive et désarchive en restaurant l\'état', () => {
+    const { repos, alice } = memoryRepos();
+    const p = repos.projects.create(alice.id, 'X', '');
+    expect(repos.projects.archive(alice.id, p.id)?.state).toBe('archive');
+    expect(repos.projects.list(alice.id)).toHaveLength(0);
+    expect(repos.projects.unarchive(alice.id, p.id)?.state).toBe('brouillon');
+  });
+});
+
+describe('contrôle d\'accès', () => {
+  it('un autre utilisateur ne voit ni ne modifie le projet', () => {
+    const { repos, alice, bob } = memoryRepos();
+    const p = repos.projects.create(alice.id, 'Secret', '');
+    expect(repos.projects.get(bob.id, p.id)).toBeUndefined();
+    expect(repos.projects.list(bob.id)).toHaveLength(0);
+    expect(repos.projects.update(bob.id, p.id, { name: 'Pwn' })).toBeUndefined();
+    expect(repos.projects.archive(bob.id, p.id)).toBeUndefined();
+    expect(repos.projects.get(alice.id, p.id)?.name).toBe('Secret');
+  });
+});
+
+describe('file de tâches', () => {
+  const setup = () => {
+    const ctx = memoryRepos();
+    const p = ctx.repos.projects.create(ctx.alice.id, 'P', '');
+    return { ...ctx, p };
+  };
+
+  it('réserve atomiquement : une seule tâche active par projet', () => {
+    const { repos, p } = setup();
+    const r1 = repos.runs.enqueue({ projectId: p.id, step: 'analyse', provider: 'codex' });
+    expect(() => repos.runs.enqueue({ projectId: p.id, step: 'plan', provider: 'codex' })).toThrow(/déjà en cours/);
+    expect(repos.runs.claimNext('w1')?.id).toBe(r1.id);
+    expect(repos.runs.claimNext('w2')).toBeUndefined();
+    expect(repos.projects.get(p.id.length ? setupOwner(repos, p.id) : '', p.id)?.state).toBe('analyse');
+  });
+
+  it('l\'index unique empêche deux tâches occupantes même en contournant l\'API', () => {
+    const { repos, db, p } = setup();
+    const r1 = repos.runs.enqueue({ projectId: p.id, step: 'analyse', provider: 'codex' });
+    repos.runs.claimNext('w1');
+    db.prepare(`INSERT INTO runs (id, project_id, step, provider, state, created_at) VALUES ('x', ?, 'plan', 'codex', 'en_attente', 'now')`).run(p.id);
+    expect(() => db.prepare(`UPDATE runs SET state = 'active' WHERE id = 'x'`).run()).toThrow(/UNIQUE/);
+    expect(repos.runs.get(r1.id)?.state).toBe('active');
+  });
+
+  it('valide les transitions d\'exécution', () => {
+    const { repos, p } = setup();
+    const r = repos.runs.enqueue({ projectId: p.id, step: 'analyse', provider: 'codex' });
+    expect(() => repos.runs.transition(r.id, 'reussie')).toThrow(/interdite/);
+    repos.runs.claimNext('w');
+    repos.runs.complete(r.id, validResult);
+    expect(() => repos.runs.transition(r.id, 'active')).toThrow(/interdite/);
+  });
+
+  it('succès seulement si le résultat respecte le contrat', () => {
+    const { repos, alice, p } = setup();
+    const r = repos.runs.enqueue({ projectId: p.id, step: 'analyse', provider: 'codex' });
+    repos.runs.claimNext('w');
+    const done = repos.runs.complete(r.id, { summary: 'terminé' });
+    expect(done.state).toBe('echouee');
+    expect(done.error).toMatch(/CONTRACT_VIOLATION/);
+    expect(repos.projects.get(alice.id, p.id)?.state).toBe('erreur');
+  });
+
+  it('un résultat conforme fait avancer le projet', () => {
+    const { repos, alice, p } = setup();
+    const r = repos.runs.enqueue({ projectId: p.id, step: 'analyse', provider: 'codex' });
+    repos.runs.claimNext('w');
+    expect(repos.runs.complete(r.id, validResult).state).toBe('reussie');
+    expect(repos.projects.get(alice.id, p.id)?.state).toBe('plan_a_valider'); // aucune question restante
+  });
+
+  it('détecte les tâches interrompues (battement de vie perdu)', () => {
+    const { repos, alice, p } = setup();
+    const r = repos.runs.enqueue({ projectId: p.id, step: 'analyse', provider: 'codex' });
+    repos.runs.claimNext('w');
+    expect(repos.runs.reapStale(30_000)).toHaveLength(0);
+    expect(repos.runs.heartbeat(r.id, 'w')).toBe(true);
+    expect(repos.runs.heartbeat(r.id, 'autre')).toBe(false);
+    const reaped = repos.runs.reapStale(30_000, Date.now() + 60_000);
+    expect(reaped[0]).toMatchObject({ id: r.id, state: 'echouee' });
+    expect(reaped[0]!.error).toMatch(/RUN_INTERRUPTED/);
+    expect(repos.projects.get(alice.id, p.id)?.state).toBe('erreur');
+    expect(repos.events.list(r.id).map((e) => e.type)).toContain('run.interrupted');
+  });
+
+  it('numérote les événements de façon croissante', () => {
+    const { repos, p } = setup();
+    const r = repos.runs.enqueue({ projectId: p.id, step: 'analyse', provider: 'codex' });
+    repos.runs.claimNext('w');
+    const seqs = repos.events.list(r.id).map((e) => e.seq);
+    expect(seqs).toEqual([1, 2]);
+    expect(repos.events.append(r.id, 'x', {}).seq).toBe(3);
+  });
+
+  it('annulation : directe si en attente, restaure l\'état du projet', () => {
+    const { repos, alice, p } = setup();
+    const r = repos.runs.enqueue({ projectId: p.id, step: 'analyse', provider: 'codex' });
+    expect(repos.runs.cancel(r.id).state).toBe('annulee');
+    expect(repos.projects.get(alice.id, p.id)?.state).toBe('brouillon');
+  });
+
+  it('une question d\'agent devient une donnée persistante, idempotente', () => {
+    const { repos, alice, p } = setup();
+    const r = repos.runs.enqueue({ projectId: p.id, step: 'analyse', provider: 'codex' });
+    repos.runs.claimNext('w');
+    const ev = { type: 'question.requested', payload: { questionId: 'q1', kind: 'choix_unique', prompt: 'Niveau ?', options: [{ id: 'a', label: 'Débutant' }, { id: 'b', label: 'Avancé' }] } };
+    repos.ingest.agentEvent(r.id, ev);
+    repos.ingest.agentEvent(r.id, ev);
+    expect(repos.questions.list(p.id)).toHaveLength(1);
+    repos.runs.setAwaitingUser(r.id);
+    expect(repos.runs.get(r.id)?.state).toBe('attente_utilisateur');
+    expect(repos.projects.get(alice.id, p.id)?.state).toBe('questions_en_attente');
+    expect(() => repos.ingest.agentEvent(r.id, { type: 'inconnu', payload: {} })).toThrow();
+  });
+});
+
+describe('versions publiées', () => {
+  it('sont immuables', () => {
+    const { repos, db, alice } = memoryRepos();
+    const p = repos.projects.create(alice.id, 'P', '');
+    const v = repos.siteVersions.create(p.id, null, { a: 1 }, 'x');
+    repos.siteVersions.publish(v.id);
+    expect(() => db.prepare(`UPDATE site_versions SET manifest = '{}' WHERE id = ?`).run(v.id)).toThrow(/immuable/);
+    expect(() => db.prepare('DELETE FROM site_versions WHERE id = ?').run(v.id)).toThrow(/immuable/);
+  });
+});
+
+describe('progression', () => {
+  it('est indépendante des versions de site', () => {
+    const { repos, alice } = memoryRepos();
+    const p = repos.projects.create(alice.id, 'P', '');
+    repos.progress.upsert(alice.id, p.id, 'm1', 'sig1', { done: true });
+    repos.progress.upsert(alice.id, p.id, 'm1', 'sig2', { done: true });
+    expect(repos.progress.list(alice.id, p.id)).toMatchObject([{ moduleId: 'm1', signature: 'sig2' }]);
+  });
+});
+
+function setupOwner(repos: ReturnType<typeof memoryRepos>['repos'], projectId: string): string {
+  return (repos.db.prepare('SELECT owner_id FROM projects WHERE id = ?').get(projectId) as { owner_id: string }).owner_id;
+}

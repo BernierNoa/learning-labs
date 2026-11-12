@@ -1,0 +1,288 @@
+import { existsSync, readdirSync } from 'node:fs';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { loadPlatformConfig, ConfigError } from '@learning-labs/contracts';
+import { AdapterRegistry } from '@learning-labs/agent-adapters';
+import { ScriptedAdapter } from '@learning-labs/agent-adapters/testing';
+import { makeApp, multipart, PROXY_SECRET } from './helpers';
+
+let current: Awaited<ReturnType<typeof makeApp>> | undefined;
+afterEach(async () => { await current?.close(); current = undefined; });
+const setup = async (env: Record<string, string> = {}, adapters?: AdapterRegistry) => (current = await makeApp(env, adapters));
+
+const createProject = async (app: any, headers: Record<string, string> = {}) =>
+  (await app.inject({ method: 'POST', url: '/api/projects', headers, payload: { name: 'Probas', description: 'Cours' } })).json().project;
+
+describe('projets et profil (persistance)', () => {
+  it('crée, lit, modifie, archive', async () => {
+    const { app } = await setup();
+    const p = await createProject(app);
+    expect(p.state).toBe('brouillon');
+    const patched = await app.inject({ method: 'PATCH', url: `/api/projects/${p.id}`, payload: { name: 'Probas 2' } });
+    expect(patched.json().project.name).toBe('Probas 2');
+    const list = await app.inject({ method: 'GET', url: '/api/projects' });
+    expect(list.json().projects).toHaveLength(1);
+    const arch = await app.inject({ method: 'POST', url: `/api/projects/${p.id}/archive` });
+    expect(arch.json().project.state).toBe('archive');
+    expect((await app.inject({ method: 'GET', url: '/api/projects' })).json().projects).toHaveLength(0);
+  });
+
+  it('refuse un nom vide', async () => {
+    const { app } = await setup();
+    const res = await app.inject({ method: 'POST', url: '/api/projects', payload: { name: '  ' } });
+    expect(res.statusCode).toBe(400);
+    expect(res.json().error.code).toBe('VALIDATION_ERROR');
+  });
+
+  it('enregistre le profil en brouillon et le retrouve', async () => {
+    const { app } = await setup();
+    const p = await createProject(app);
+    const res = await app.inject({ method: 'PATCH', url: `/api/projects/${p.id}/profile`, payload: { objective: 'Partiel', density: 'concis', deadline: '2026-12-01', progressionMode: 'libre' } });
+    expect(res.statusCode).toBe(200);
+    const got = (await app.inject({ method: 'GET', url: `/api/projects/${p.id}/profile` })).json();
+    expect(got.profile).toMatchObject({ objective: 'Partiel', density: 'concis', deadline: '2026-12-01', progressionMode: 'libre' });
+    const bad = await app.inject({ method: 'PATCH', url: `/api/projects/${p.id}/profile`, payload: { density: 'énorme' } });
+    expect(bad.statusCode).toBe(400);
+  });
+});
+
+describe('accès entre utilisateurs (mode proxy)', () => {
+  const env = { AUTH_MODE: 'proxy', PROXY_SHARED_SECRET: PROXY_SECRET };
+  const as = (email: string) => ({ 'x-proxy-secret': PROXY_SECRET, 'x-forwarded-email': email });
+
+  it('isole les projets par utilisateur', async () => {
+    const { app } = await setup(env);
+    const p = await createProject(app, as('alice@test.io'));
+    for (const [method, url] of [['GET', `/api/projects/${p.id}`], ['GET', `/api/projects/${p.id}/documents`], ['GET', `/api/projects/${p.id}/plan`], ['POST', `/api/projects/${p.id}/archive`]] as const) {
+      const res = await app.inject({ method, url, headers: as('bob@test.io') });
+      expect(res.statusCode, `${method} ${url}`).toBe(404);
+    }
+    expect((await app.inject({ method: 'GET', url: '/api/projects', headers: as('bob@test.io') })).json().projects).toHaveLength(0);
+    expect((await app.inject({ method: 'GET', url: `/api/projects/${p.id}`, headers: as('alice@test.io') })).statusCode).toBe(200);
+  });
+
+  it('un en-tête d\'identité seul (sans secret du proxy) ne suffit pas', async () => {
+    const { app } = await setup(env);
+    const res = await app.inject({ method: 'GET', url: '/api/projects', headers: { 'x-forwarded-email': 'alice@test.io' } });
+    expect(res.statusCode).toBe(401);
+    const wrong = await app.inject({ method: 'GET', url: '/api/projects', headers: { 'x-proxy-secret': 'faux', 'x-forwarded-email': 'alice@test.io' } });
+    expect(wrong.statusCode).toBe(401);
+  });
+
+  it('en mode dev, les en-têtes d\'identité sont ignorés', async () => {
+    const { app } = await setup();
+    const p = await createProject(app);
+    const res = await app.inject({ method: 'GET', url: `/api/projects/${p.id}`, headers: { 'x-forwarded-email': 'intrus@test.io' } });
+    expect(res.statusCode).toBe(200);
+  });
+
+  it('rejette une origine non autorisée sur une écriture', async () => {
+    const { app } = await setup();
+    const res = await app.inject({ method: 'POST', url: '/api/projects', headers: { origin: 'https://evil.example' }, payload: { name: 'x' } });
+    expect(res.statusCode).toBe(403);
+  });
+});
+
+describe('configuration d\'authentification', () => {
+  it('refuse le démarrage en production avec l\'identité locale', () => {
+    expect(() => loadPlatformConfig({ NODE_ENV: 'production', AUTH_MODE: 'dev' })).toThrow(ConfigError);
+  });
+  it('refuse le mode proxy sans secret', () => {
+    expect(() => loadPlatformConfig({ NODE_ENV: 'production', AUTH_MODE: 'proxy' })).toThrow(/PROXY_SHARED_SECRET/);
+  });
+  it('accepte production + proxy + secret', () => {
+    expect(loadPlatformConfig({ NODE_ENV: 'production', AUTH_MODE: 'proxy', PROXY_SHARED_SECRET: PROXY_SECRET }).auth.mode).toBe('proxy');
+  });
+});
+
+describe('documents', () => {
+  const upload = (app: any, id: string, name: string, content: Buffer | string) => {
+    const m = multipart(name, content);
+    return app.inject({ method: 'POST', url: `/api/projects/${id}/documents`, payload: m.payload, headers: m.headers });
+  };
+
+  it('accepte Markdown, texte et PDF ; hash SHA-256 ; aucun chemin exposé', async () => {
+    const { app, dataDir } = await setup();
+    const p = await createProject(app);
+    const md = await upload(app, p.id, 'cours.md', '# Titre\nContenu');
+    expect(md.statusCode).toBe(201);
+    const doc = md.json().document;
+    expect(doc).toMatchObject({ type: 'markdown', originalName: 'cours.md', analysisState: 'en_attente', sizeBytes: 15 });
+    expect(doc.sha256).toMatch(/^[0-9a-f]{64}$/);
+    expect(JSON.stringify(md.json())).not.toMatch(/storage|\.bin|documents\//);
+    expect((await upload(app, p.id, 'notes.txt', 'bonjour')).statusCode).toBe(201);
+    expect((await upload(app, p.id, 'doc.pdf', '%PDF-1.4\n%%EOF')).statusCode).toBe(201);
+    const list = (await app.inject({ method: 'GET', url: `/api/projects/${p.id}/documents` })).json().documents;
+    expect(list).toHaveLength(3);
+    expect((await app.inject({ method: 'GET', url: '/api/projects' })).json().projects[0].documentCount).toBe(3);
+    // nom interne généré, sans le nom d'origine
+    const files = readdirSync(join(dataDir, 'documents', p.id));
+    expect(files).toHaveLength(3);
+    expect(files.every((f) => /^[0-9a-f-]{36}\.bin$/.test(f))).toBe(true);
+  });
+
+  it('refuse les types et contenus invalides', async () => {
+    const { app } = await setup();
+    const p = await createProject(app);
+    expect((await upload(app, p.id, 'virus.exe', 'MZ')).statusCode).toBe(415);
+    expect((await upload(app, p.id, 'faux.pdf', 'pas un pdf')).statusCode).toBe(415);
+    expect((await upload(app, p.id, 'bin.txt', Buffer.from([1, 2, 0, 3]))).statusCode).toBe(415);
+    expect((await upload(app, p.id, 'latin1.txt', Buffer.from([0xe9, 0xe9, 0xff]))).statusCode).toBe(415);
+    expect((await upload(app, p.id, 'vide.md', '')).statusCode).toBe(400);
+    expect((await app.inject({ method: 'GET', url: `/api/projects/${p.id}/documents` })).json().documents).toHaveLength(0);
+  });
+
+  it('refuse les fichiers trop gros sans rien laisser sur disque', async () => {
+    const { app, dataDir } = await setup({ MAX_UPLOAD_BYTES: '1024' });
+    const p = await createProject(app);
+    const res = await upload(app, p.id, 'gros.txt', 'a'.repeat(5000));
+    expect(res.statusCode).toBe(413);
+    expect(res.json().error.code).toBe('FILE_TOO_LARGE');
+    const docs = join(dataDir, 'documents', p.id);
+    expect(existsSync(docs) ? readdirSync(docs) : []).toHaveLength(0);
+    expect(existsSync(join(dataDir, 'tmp')) ? readdirSync(join(dataDir, 'tmp')) : []).toHaveLength(0);
+  });
+
+  it('refuse les doublons et applique la limite par projet', async () => {
+    const { app } = await setup({ MAX_DOCUMENTS_PER_PROJECT: '1' });
+    const p = await createProject(app);
+    expect((await upload(app, p.id, 'a.txt', 'un')).statusCode).toBe(201);
+    expect((await upload(app, p.id, 'b.txt', 'deux')).json().error.code).toBe('TOO_MANY_DOCUMENTS');
+  });
+
+  it('neutralise un nom de fichier malveillant et supprime fichier + ligne', async () => {
+    const { app, dataDir } = await setup();
+    const p = await createProject(app);
+    const res = await upload(app, p.id, '../../etc/passwd.txt', 'contenu');
+    expect(res.statusCode).toBe(201);
+    const doc = res.json().document;
+    expect(doc.originalName).toBe('passwd.txt');
+    const del = await app.inject({ method: 'DELETE', url: `/api/projects/${p.id}/documents/${doc.id}` });
+    expect(del.statusCode).toBe(204);
+    expect(readdirSync(join(dataDir, 'documents', p.id))).toHaveLength(0);
+    expect((await app.inject({ method: 'DELETE', url: `/api/projects/${p.id}/documents/${doc.id}` })).statusCode).toBe(404);
+  });
+
+  it('aucune route ne sert les originaux', async () => {
+    const { app } = await setup();
+    const p = await createProject(app);
+    const doc = (await upload(app, p.id, 'a.txt', 'x')).json().document;
+    for (const url of [`/api/projects/${p.id}/documents/${doc.id}`, `/api/projects/${p.id}/documents/${doc.id}/download`, `/documents/${doc.id}`]) {
+      expect((await app.inject({ method: 'GET', url })).statusCode).toBe(404);
+    }
+  });
+});
+
+describe('génération sans connecteur', () => {
+  it('refuse explicitement et ne crée aucune tâche', async () => {
+    const { app, repos } = await setup();
+    const p = await createProject(app);
+    const res = await app.inject({ method: 'POST', url: `/api/projects/${p.id}/runs`, payload: { step: 'analyse' } });
+    expect(res.statusCode).toBe(409);
+    expect(res.json().error).toMatchObject({ code: 'CONNECTOR_NOT_CONFIGURED', message: 'Connecteur non configuré' });
+    expect(repos.runs.listForProject(p.id)).toHaveLength(0);
+    expect((await app.inject({ method: 'GET', url: `/api/projects/${p.id}` })).json().project.state).toBe('brouillon');
+    // même en demandant explicitement un fournisseur prévu mais non implémenté
+    const res2 = await app.inject({ method: 'POST', url: `/api/projects/${p.id}/runs`, payload: { step: 'analyse', provider: 'codex' } });
+    expect(res2.json().error.code).toBe('CONNECTOR_NOT_CONFIGURED');
+  });
+
+  it('indique les connecteurs comme indisponibles', async () => {
+    const { app } = await setup();
+    const c = (await app.inject({ method: 'GET', url: '/api/connectors' })).json().connectors;
+    expect(c).toHaveLength(2);
+    expect(c.every((x: any) => x.available === false && x.reason === 'Connecteur non configuré')).toBe(true);
+  });
+
+  it('met en file avec un connecteur disponible (adaptateur de test) et enregistre l\'empreinte du guide', async () => {
+    const adapter = new ScriptedAdapter('codex', async () => ({ kind: 'failed', code: 'x', message: 'x' }));
+    const { app, repos } = await setup({ AGENT_PROVIDER: 'codex', PEDAGOGY_GUIDE_VERSION: 'v-test' }, new AdapterRegistry([adapter]));
+    const p = await createProject(app);
+    const res = await app.inject({ method: 'POST', url: `/api/projects/${p.id}/runs`, payload: { step: 'analyse' } });
+    expect(res.statusCode).toBe(201);
+    expect(res.json().run).toMatchObject({ state: 'en_attente', provider: 'codex', guideVersion: 'v-test' });
+    expect(repos.runs.listForProject(p.id)).toHaveLength(1);
+    const again = await app.inject({ method: 'POST', url: `/api/projects/${p.id}/runs`, payload: { step: 'plan' } });
+    expect(again.statusCode).toBe(409);
+  });
+});
+
+describe('plan manuel et questions', () => {
+  const mod = (id: string, extra: object = {}) => ({ id, title: `Module ${id}`, objective: '', prerequisites: [], sources: [], activities: [], ...extra });
+
+  it('enregistre des versions de plan, détecte conflits et cycles', async () => {
+    const { app } = await setup();
+    const p = await createProject(app);
+    expect((await app.inject({ method: 'GET', url: `/api/projects/${p.id}/plan` })).json().plan).toBeNull();
+    const v1 = await app.inject({ method: 'PUT', url: `/api/projects/${p.id}/plan`, payload: { baseVersion: 0, plan: { modules: [mod('a'), mod('b', { prerequisites: ['a'] })] } } });
+    expect(v1.statusCode).toBe(200);
+    expect(v1.json().plan).toMatchObject({ version: 1, author: 'utilisateur' });
+    expect((await app.inject({ method: 'GET', url: `/api/projects/${p.id}` })).json().project.state).toBe('plan_a_valider');
+    const stale = await app.inject({ method: 'PUT', url: `/api/projects/${p.id}/plan`, payload: { baseVersion: 0, plan: { modules: [mod('a')] } } });
+    expect(stale.statusCode).toBe(409);
+    const cycle = await app.inject({ method: 'PUT', url: `/api/projects/${p.id}/plan`, payload: { plan: { modules: [mod('a', { prerequisites: ['b'] }), mod('b', { prerequisites: ['a'] })] } } });
+    expect(cycle.statusCode).toBe(400);
+    const badSource = await app.inject({ method: 'PUT', url: `/api/projects/${p.id}/plan`, payload: { plan: { modules: [mod('a', { sources: [{ documentId: 'inconnu' }] })] } } });
+    expect(badSource.statusCode).toBe(400);
+    expect((await app.inject({ method: 'GET', url: `/api/projects/${p.id}/plan/versions` })).json().versions).toHaveLength(1);
+  });
+
+  it('enregistre les réponses selon le type de question', async () => {
+    const { app, repos } = await setup();
+    const p = await createProject(app);
+    const opts = [{ id: 'a', label: 'A' }, { id: 'b', label: 'B' }];
+    repos.questions.create(p.id, null, { id: 'q1', kind: 'choix_unique', prompt: 'Un ?', options: opts });
+    repos.questions.create(p.id, null, { id: 'q2', kind: 'choix_multiple', prompt: 'Plusieurs ?', options: opts });
+    repos.questions.create(p.id, null, { id: 'q3', kind: 'texte_libre', prompt: 'Libre ?', options: [] });
+    const put = (qid: string, answer: unknown) => app.inject({ method: 'PUT', url: `/api/projects/${p.id}/questions/${qid}/answer`, payload: { answer } });
+    expect((await put('q1', 'z')).statusCode).toBe(400);
+    expect((await put('q1', 'a')).json().question).toMatchObject({ answer: 'a', status: 'repondue' });
+    expect((await put('q2', ['a', 'b'])).json().question.answer).toEqual(['a', 'b']);
+    expect((await put('q3', 'du texte')).json().question.answer).toBe('du texte');
+    expect((await put('nope', 'x')).statusCode).toBe(404);
+    expect((await app.inject({ method: 'GET', url: `/api/projects/${p.id}/questions` })).json().questions).toHaveLength(3);
+  });
+});
+
+describe('réglages', () => {
+  it('n\'exposent aucun secret ni chemin serveur', async () => {
+    const { app, dataDir } = await setup({ AUTH_MODE: 'proxy', PROXY_SHARED_SECRET: PROXY_SECRET }, undefined);
+    const res = await app.inject({ method: 'GET', url: '/api/settings', headers: { 'x-proxy-secret': PROXY_SECRET, 'x-forwarded-email': 'a@b.io' } });
+    expect(res.statusCode).toBe(200);
+    const text = res.body;
+    expect(text).not.toContain(PROXY_SECRET);
+    expect(text).not.toContain(dataDir);
+    expect(res.json().settings.authMode).toBe('proxy');
+  });
+});
+
+describe('reprise et flux d\'événements', () => {
+  it('une réponse qui clôt les questions remet la tâche en file', async () => {
+    const { app, repos } = await setup();
+    const p = await createProject(app);
+    const run = repos.runs.enqueue({ projectId: p.id, step: 'analyse', provider: 'codex' });
+    repos.runs.claimNext('w');
+    repos.ingest.agentEvent(run.id, { type: 'question.requested', payload: { questionId: 'q1', kind: 'texte_libre', prompt: 'Objectif ?', options: [] } });
+    repos.runs.setAwaitingUser(run.id);
+    const res = await app.inject({ method: 'PUT', url: `/api/projects/${p.id}/questions/q1/answer`, payload: { answer: 'Le partiel' } });
+    expect(res.json().resumedRunId).toBe(run.id);
+    expect(repos.runs.get(run.id)).toMatchObject({ state: 'en_attente', resumeCount: 1 });
+  });
+
+  it('diffuse les événements en SSE avec numéro (Last-Event-ID)', async () => {
+    const { app, repos } = await setup();
+    const p = await createProject(app);
+    const run = repos.runs.enqueue({ projectId: p.id, step: 'analyse', provider: 'codex' });
+    repos.runs.claimNext('w');
+    repos.runs.fail(run.id, 'X', 'fini');
+    await app.listen({ port: 0, host: '127.0.0.1' });
+    const port = (app.server.address() as { port: number }).port;
+    const res = await fetch(`http://127.0.0.1:${port}/api/projects/${p.id}/runs/${run.id}/events/stream`, { headers: { 'last-event-id': '1' } });
+    expect(res.headers.get('content-type')).toContain('text/event-stream');
+    const text = await res.text(); // le flux se termine seul : la tâche est finie
+    expect(text).not.toContain('event: run.queued'); // seq 1 déjà reçu
+    expect(text).toContain('event: run.started');
+    expect(text).toContain('event: run.failed');
+    expect(text).toContain('event: end');
+  });
+});

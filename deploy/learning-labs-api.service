@@ -1,0 +1,16 @@
+[Unit]
+Description=Learning Labs API
+After=network.target
+
+[Service]
+User=learninglabs
+WorkingDirectory=/opt/learning-labs
+EnvironmentFile=/etc/learning-labs/env
+ExecStart=/usr/bin/node apps/api/dist/main.js
+Restart=on-failure
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/learning-labs
+
+[Install]
+WantedBy=multi-user.target

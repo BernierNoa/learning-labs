@@ -1,0 +1,19 @@
+{
+  "name": "@learning-labs/api",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch src/main.ts",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@fastify/cors": "^11.0.0",
+    "@fastify/multipart": "^9.0.0",
+    "@fastify/static": "^8.0.0",
+    "@learning-labs/agent-adapters": "*",
+    "@learning-labs/contracts": "*",
+    "@learning-labs/database": "*",
+    "fastify": "^5.2.0"
+  }
+}

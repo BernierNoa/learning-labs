@@ -1,0 +1,19 @@
+node_modules/
+dist/
+coverage/
+*.tsbuildinfo
+# Données et secrets
+data/
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*.db
+.env
+.env.*
+!.env.example
+# Journaux et temporaires
+*.log
+logs/
+tmp/
+.tmp/
+.DS_Store

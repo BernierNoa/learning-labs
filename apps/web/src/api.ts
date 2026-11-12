@@ -1,0 +1,47 @@
+import type {
+  ConnectorStatusDto, DocumentDto, EventDto, HypothesisDto, PlanContent, PlanVersionDto, ProfileDto, ProfileInput,
+  ProjectDto, QuestionDto, RunDto, SettingsDto,
+} from '@learning-labs/contracts';
+
+export class ApiError extends Error {
+  constructor(public status: number, public code: string, message: string) { super(message); }
+}
+
+async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+  const res = await fetch(`/api${path}`, {
+    method,
+    headers: body === undefined || body instanceof FormData ? undefined : { 'content-type': 'application/json' },
+    body: body === undefined ? undefined : body instanceof FormData ? body : JSON.stringify(body),
+  });
+  if (res.status === 204) return undefined as T;
+  const data = await res.json().catch(() => null);
+  if (!res.ok) {
+    const reason = data?.error?.details?.reason;
+    throw new ApiError(res.status, data?.error?.code ?? 'ERROR', (data?.error?.message ?? `Erreur ${res.status}`) + (reason ? ` — ${reason}` : ''));
+  }
+  return data as T;
+}
+
+export const api = {
+  projects: (archived = false) => request<{ projects: ProjectDto[] }>('GET', `/projects${archived ? '?archived=true' : ''}`).then((r) => r.projects),
+  project: (id: string) => request<{ project: ProjectDto }>('GET', `/projects/${id}`).then((r) => r.project),
+  createProject: (name: string, description: string) => request<{ project: ProjectDto }>('POST', '/projects', { name, description }).then((r) => r.project),
+  updateProject: (id: string, patch: Partial<Pick<ProjectDto, 'name' | 'description'>>) => request<{ project: ProjectDto }>('PATCH', `/projects/${id}`, patch).then((r) => r.project),
+  unarchiveProject: (id: string) => request<{ project: ProjectDto }>('POST', `/projects/${id}/unarchive`).then((r) => r.project),
+  cancelRun: (id: string, runId: string) => request<{ run: RunDto }>('POST', `/projects/${id}/runs/${runId}/cancel`).then((r) => r.run),
+  archiveProject: (id: string) => request<{ project: ProjectDto }>('POST', `/projects/${id}/archive`).then((r) => r.project),
+  documents: (id: string) => request<{ documents: DocumentDto[] }>('GET', `/projects/${id}/documents`).then((r) => r.documents),
+  uploadDocument: (id: string, file: File) => { const f = new FormData(); f.append('file', file); return request<{ document: DocumentDto }>('POST', `/projects/${id}/documents`, f).then((r) => r.document); },
+  deleteDocument: (id: string, docId: string) => request<void>('DELETE', `/projects/${id}/documents/${docId}`),
+  profile: (id: string) => request<{ profile: ProfileDto; hypotheses: HypothesisDto[] }>('GET', `/projects/${id}/profile`),
+  saveProfile: (id: string, patch: Partial<ProfileInput>) => request<{ profile: ProfileDto }>('PATCH', `/projects/${id}/profile`, patch).then((r) => r.profile),
+  questions: (id: string) => request<{ questions: QuestionDto[] }>('GET', `/projects/${id}/questions`).then((r) => r.questions),
+  answer: (id: string, qid: string, answer: string | string[]) => request<{ question: QuestionDto }>('PUT', `/projects/${id}/questions/${encodeURIComponent(qid)}/answer`, { answer }).then((r) => r.question),
+  plan: (id: string) => request<{ plan: PlanVersionDto | null }>('GET', `/projects/${id}/plan`).then((r) => r.plan),
+  savePlan: (id: string, plan: PlanContent, baseVersion: number) => request<{ plan: PlanVersionDto }>('PUT', `/projects/${id}/plan`, { plan, baseVersion }).then((r) => r.plan),
+  runs: (id: string) => request<{ runs: RunDto[] }>('GET', `/projects/${id}/runs`).then((r) => r.runs),
+  createRun: (id: string, step: string) => request<{ run: RunDto }>('POST', `/projects/${id}/runs`, { step }).then((r) => r.run),
+  runEvents: (id: string, runId: string) => request<{ events: EventDto[] }>('GET', `/projects/${id}/runs/${runId}/events`).then((r) => r.events),
+  connectors: () => request<{ connectors: ConnectorStatusDto[] }>('GET', '/connectors').then((r) => r.connectors),
+  settings: () => request<{ settings: SettingsDto }>('GET', '/settings').then((r) => r.settings),
+};
