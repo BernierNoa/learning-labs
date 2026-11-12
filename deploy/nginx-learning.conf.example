@@ -4,6 +4,21 @@
 #
 # Frontière de confiance : l'identité vient UNIQUEMENT d'Authelia (auth_request). nginx écrase toujours
 # X-Forwarded-Email et X-Proxy-Secret ; l'API refuse toute requête sans ce secret (le navigateur ne le connaît pas).
+# MCP : seul chemin hors Authelia (un client MCP ne peut pas passer le portail). Authentification par jeton Bearer
+# vérifié par l'application ; aucune identité du proxy n'est transmise. Zone de débit : voir nginx-learning-mcp-zone.conf.example.
+location = /learning/mcp {
+    limit_req zone=ll_mcp burst=20 nodelay;
+    proxy_pass http://127.0.0.1:3030/mcp;
+    proxy_http_version 1.1;
+    proxy_set_header Host $host;
+    proxy_set_header Connection "";
+    proxy_set_header X-Forwarded-For $remote_addr;
+    proxy_buffering off;
+    proxy_read_timeout 120s;
+    client_max_body_size 1m;
+    add_header Cache-Control "no-store" always;
+}
+
 location = /learning { return 301 /learning/; }
 location ^~ /learning/ {
     include /home/noa/services/server-hub/nginx/authelia-protect.conf;

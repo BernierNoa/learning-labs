@@ -57,6 +57,7 @@ npm run start:worker
 | `npm test` | tests Vitest (base, API, worker) |
 | `npm run build` | construit web + API + worker |
 | `npm run migrate` | applique les migrations |
+| `npm run token -- create\|list\|revoke` | jetons d'accès MCP |
 
 ## Variables d'environnement
 
@@ -94,6 +95,10 @@ WORKSPACES_DIR=/home/noa/learning-labs-workspaces
 ```
 
 Skill : avant chaque tâche, le worker vérifie `~/.claude/skills/build-learning-sites/` de l'utilisateur de l'agent ; s'il manque, il le télécharge depuis `AGENT_SKILL_SOURCE` (clone git avec les identifiants GitHub **du worker**, jamais ceux de l'agent, le dépôt pouvant être privé). Les autres étapes (prototype, génération, vérification, retouche) sont refusées avec `409 STEP_NOT_SUPPORTED`. Tant que Claude Code n'est pas connecté, les Réglages affichent la raison exacte.
+
+## Serveur MCP (Claude distant)
+
+Un Claude distant peut lire et piloter les projets via MCP (jeton Bearer, outils de lecture et d'écriture limitée, aucune suppression). Voir `docs/mcp.md` : création des jetons (`npm run token -- create --email …`), branchement (`claude mcp add --transport http …`), liste des outils et sécurité.
 
 ## Authentification
 

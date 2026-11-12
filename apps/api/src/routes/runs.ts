@@ -1,7 +1,8 @@
 import type { FastifyInstance } from 'fastify';
-import { CONNECTOR_NOT_CONFIGURED_MESSAGE, runCreateSchema, type ProviderId } from '@learning-labs/contracts';
+import { runCreateSchema } from '@learning-labs/contracts';
 import { ApiError } from '../errors';
 import { ownedProject, type Ctx } from '../app';
+import { requestRun } from '../services';
 
 export function registerRunRoutes(app: FastifyInstance, ctx: Ctx) {
   const { runs, events } = ctx.repos;
@@ -15,24 +16,9 @@ export function registerRunRoutes(app: FastifyInstance, ctx: Ctx) {
   app.get('/projects/:id/runs', async (req) => ({ runs: runs.listForProject(ownedProject(ctx, req.user.id, (req.params as any).id).id) }));
   app.get('/projects/:id/runs/:runId', async (req) => ({ run: ownedRun(req) }));
 
-  /**
-   * Demande d'exécution agent. Sans connecteur disponible : refus explicite, aucune tâche créée,
-   * aucune génération simulée.
-   */
+  /** Demande d'exécution agent : refus explicite sans connecteur ; aucune génération simulée. */
   app.post('/projects/:id/runs', async (req, reply) => {
-    const p = ownedProject(ctx, req.user.id, (req.params as any).id);
-    const input = runCreateSchema.parse(req.body);
-    const provider: ProviderId | undefined = input.provider ?? (ctx.config.agentProvider === 'none' ? undefined : ctx.config.agentProvider);
-    const adapter = provider ? ctx.adapters.get(provider) : undefined;
-    const status = adapter ? await adapter.checkAvailability() : undefined;
-    if (!provider || !status?.available) {
-      throw new ApiError(409, 'CONNECTOR_NOT_CONFIGURED', CONNECTOR_NOT_CONFIGURED_MESSAGE, { provider: provider ?? null, reason: status?.reason ?? null });
-    }
-    if (!adapter!.supportedSteps.includes(input.step)) {
-      throw new ApiError(409, 'STEP_NOT_SUPPORTED', `Étape « ${input.step} » non disponible avec ce connecteur`, { provider, supported: adapter!.supportedSteps });
-    }
-    const guide = await ctx.guide();
-    const run = runs.enqueue({ projectId: p.id, step: input.step, provider, guide });
+    const run = await requestRun(ctx, req.user.id, (req.params as any).id, runCreateSchema.parse(req.body));
     return reply.status(201).send({ run });
   });
 

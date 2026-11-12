@@ -18,6 +18,7 @@ import { registerDocumentRoutes } from './routes/documents';
 import { registerLearningRoutes } from './routes/learning';
 import { registerRunRoutes } from './routes/runs';
 import { registerSettingsRoutes } from './routes/settings';
+import { registerMcpRoutes } from './mcp';
 
 export type AppDeps = {
   config: PlatformConfig;
@@ -104,6 +105,9 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
       registerSettingsRoutes(secured, ctx);
     });
   }, { prefix: '/api' });
+
+  // MCP : hors du périmètre /api (authentification par jeton Bearer, jamais par en-tête de proxy).
+  registerMcpRoutes(app, ctx);
 
   if (deps.webDist && existsSync(resolve(deps.webDist, 'index.html'))) {
     await app.register(fastifyStatic, { root: resolve(deps.webDist), wildcard: false });

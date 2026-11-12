@@ -83,5 +83,13 @@ export class DocumentStorage {
     }
   }
 
+  /** Lit un document texte/Markdown (UTF-8) et en retourne une tranche de caractères. */
+  async readTextSlice(rel: string, offset: number, maxChars: number) {
+    const { readFile } = await import('node:fs/promises');
+    const text = (await readFile(this.resolveStored(rel), 'utf8')).replace(/^\uFEFF/, '');
+    const slice = text.slice(offset, offset + maxChars);
+    return { text: slice, offset, nextOffset: offset + slice.length < text.length ? offset + slice.length : null, totalChars: text.length };
+  }
+
   async remove(rel: string) { await rm(this.resolveStored(rel), { force: true }); }
 }
