@@ -3,15 +3,17 @@ import { ACTIVITY_TYPES, type PlanModule } from '@learning-labs/contracts';
 import { api } from '../api';
 import { useAsync } from '../hooks';
 import { ACTIVITY_LABELS } from '../labels';
-import { Empty, ErrorBox, Field, Loading, NOT_CONFIGURED } from '../ui';
+import { Empty, ErrorBox, Field, Loading } from '../ui';
+import { PendingQuestions } from './LearnStep';
 
 const uid = () => Math.random().toString(36).slice(2, 10);
 const newModule = (): PlanModule => ({ id: `m-${uid()}`, title: '', objective: '', prerequisites: [], sources: [], activities: [] });
 
-export function PlanStep({ projectId, onChange }: { projectId: string; onChange: () => void }) {
+export function PlanStep({ projectId, onChange, awaitingAnswer }: { projectId: string; onChange: () => void; awaitingAnswer: boolean }) {
   const plan = useAsync(() => api.plan(projectId), [projectId]);
   const docs = useAsync(() => api.documents(projectId), [projectId]);
   const [modules, setModules] = useState<PlanModule[]>([]);
+  const [expanded, setExpanded] = useState<string[]>([]);
   const [version, setVersion] = useState(0);
   const [msg, setMsg] = useState<{ kind: 'ok' | 'error' | 'info'; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -33,18 +35,30 @@ export function PlanStep({ projectId, onChange }: { projectId: string; onChange:
   }
 
   return (
+    <div className={awaitingAnswer ? "profile-workspace" : undefined}>
     <section>
-      <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap', alignItems: 'center' }}>
-        <h2 style={{ margin: 0 }}>Le plan {version > 0 && <span className="badge">version {version}</span>}</h2>
-        <button className="btn secondary" onClick={() => setMsg({ kind: 'info', text: `${NOT_CONFIGURED} : la proposition automatique de plan est indisponible. Tu peux écrire le plan à la main.` })}>Proposer un plan automatiquement</button>
+      <div className="section-heading">
+        <h2>Plan pédagogique</h2>
+        <span className="muted small">{version > 0 ? `Version ${version}` : 'Brouillon'}</span>
       </div>
       {msg && <div className={`alert ${msg.kind === 'error' ? 'error' : msg.kind === 'ok' ? 'ok' : ''}`} role={msg.kind === 'error' ? 'alert' : 'status'}>{msg.text}</div>}
       {modules.length === 0 && <div style={{ marginTop: 16 }}><Empty title="Aucun module">Ajoute des modules pour écrire ton plan manuellement.</Empty></div>}
       <div className="stack" style={{ marginTop: 16 }}>
         {modules.map((m, i) => (
-          <div className="module" key={m.id}>
+          <article className="module-outline" key={m.id}>
+            <h3>
+              <button type="button" className="module-toggle" aria-expanded={expanded.includes(m.id)} aria-controls={`module-${m.id}`}
+                onClick={() => setExpanded((ids) => ids.includes(m.id) ? ids.filter((id) => id !== m.id) : [...ids, m.id])}>
+                <span className="module-index">{i + 1}</span>
+                <span className="module-title">
+                  <strong>{m.title || 'Module sans titre'}</strong>
+                  <span className="muted small">{m.activities.length} activité(s) · {m.sources.length} source(s)</span>
+                </span>
+                <span className="module-chevron" aria-hidden="true">⌄</span>
+              </button>
+            </h3>
+            <div className="module-fields" id={`module-${m.id}`} hidden={!expanded.includes(m.id)}>
             <div className="module-head">
-              <h3 style={{ margin: 0 }}>Module {i + 1}</h3>
               <button className="btn danger sm" onClick={() => setModules((x) => x.filter((_, j) => j !== i).map((y) => ({ ...y, prerequisites: y.prerequisites.filter((p) => p !== m.id) })))}>Supprimer</button>
             </div>
             <Field id={`t-${m.id}`} label="Titre"><input id={`t-${m.id}`} type="text" value={m.title} onChange={(e) => upd(i, { title: e.target.value })} /></Field>
@@ -74,12 +88,19 @@ export function PlanStep({ projectId, onChange }: { projectId: string; onChange:
                 <div><button className="btn secondary sm" onClick={() => upd(i, { activities: [...m.activities, { id: `a-${uid()}`, type: 'lecture', title: '', description: '' }] })}>Ajouter une activité</button></div>
               </div>
             </fieldset>
-          </div>))}
+            </div>
+          </article>))}
       </div>
-      <div style={{ display: 'flex', gap: 12, marginTop: 20 }}>
-        <button className="btn secondary" onClick={() => setModules((m) => [...m, newModule()])}>Ajouter un module</button>
+      <div className="plan-actions">
+        <button className="btn secondary" onClick={() => {
+          const module = newModule();
+          setModules((items) => [...items, module]);
+          setExpanded((ids) => [...ids, module.id]);
+        }}>Ajouter un module</button>
         <button className="btn" disabled={busy || modules.length === 0} onClick={save}>{busy ? 'Enregistrement…' : 'Enregistrer le plan'}</button>
       </div>
     </section>
+    {awaitingAnswer && <PendingQuestions projectId={projectId} onChange={onChange} />}
+    </div>
   );
 }

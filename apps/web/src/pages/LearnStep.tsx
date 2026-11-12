@@ -10,10 +10,10 @@ export function LearnStep({ projectId, onChange }: { projectId: string; onChange
   if (loading && !data) return <Loading />;
   if (error || !data) return <ErrorBox message={error ?? 'Erreur'} />;
   return (
-    <>
+    <div className="profile-workspace">
       <ProfileForm projectId={projectId} initial={editable(data.profile)} />
       <Exchanges projectId={projectId} hypotheses={data.hypotheses} onChange={onChange} />
-    </>
+    </div>
   );
 }
 
@@ -35,9 +35,11 @@ function ProfileForm({ projectId, initial }: { projectId: string; initial: Profi
 
   return (
     <section>
-      <h2 style={{ marginTop: 0 }}>Ta façon d’apprendre</h2>
-      <p className="muted">Ce que tu déclares ici est sauvegardé automatiquement en brouillon. L’IA ne modifie jamais ces réponses.</p>
-      <form className="stack" onSubmit={(e) => e.preventDefault()}>
+      <div className="section-heading">
+        <h2>Profil d’apprentissage</h2>
+        <span className="save-state" role="status">{SAVE_LABEL[status]}</span>
+      </div>
+      <form className="stack profile-form" onSubmit={(e) => e.preventDefault()}>
         <Field id="objective" label="Objectif"><textarea id="objective" value={p.objective} onChange={(e) => set('objective', e.target.value)} /></Field>
         <div className="row">
           <Field id="level" label="Niveau actuel"><input id="level" type="text" value={p.declaredLevel} onChange={(e) => set('declaredLevel', e.target.value)} /></Field>
@@ -61,7 +63,6 @@ function ProfileForm({ projectId, initial }: { projectId: string; initial: Profi
           <Field id="assess" label="Évaluations"><select id="assess" value={p.assessmentMode} onChange={(e) => set('assessmentMode', e.target.value as ProfileInput['assessmentMode'])}>{Object.entries(ASSESSMENT_LABELS).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></Field>
           <Field id="prog" label="Passage entre modules"><select id="prog" value={p.progressionMode} onChange={(e) => set('progressionMode', e.target.value as ProfileInput['progressionMode'])}>{Object.entries(PROGRESSION_LABELS).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></Field>
         </div>
-        <div className="save-state" role="status" aria-live="polite">{SAVE_LABEL[status]}</div>
         {formError && <ErrorBox message={formError} />}
       </form>
     </section>
@@ -73,21 +74,39 @@ function Exchanges({ projectId, hypotheses, onChange }: { projectId: string; hyp
   const connectors = useAsync(api.connectors, []);
   const anyReady = connectors.data?.some((c) => c.available);
   return (
-    <section>
-      <h2>Échanges</h2>
+    <aside className="project-exchanges" aria-labelledby="exchanges-heading">
+      <h2 id="exchanges-heading">Échanges</h2>
       {!anyReady && connectors.data && (
         <div className="alert" role="status"><strong>{NOT_CONFIGURED}.</strong> Aucun agent n’est branché : aucune conversation n’est simulée. Les questions de l’IA apparaîtront ici dès qu’un connecteur sera actif.</div>
       )}
       {loading && !questions && <Loading />}
       {error && <ErrorBox message={error} />}
       {questions && questions.length === 0 && <Empty title="Aucune question pour l’instant">Les questions posées par l’IA sont enregistrées ici avec tes réponses.</Empty>}
-      <div className="stack">{questions?.map((q) => <QuestionCard key={q.id} q={q} projectId={projectId} onSaved={() => { reload(); onChange(); }} />)}</div>
+      <div className="stack">{[...(questions ?? [])].sort((a, b) => Number(a.status === 'repondue') - Number(b.status === 'repondue')).map((q) => <QuestionCard key={q.id} q={q} projectId={projectId} onSaved={() => { reload(); onChange(); }} />)}</div>
       <h3 style={{ marginTop: 32 }}>Hypothèses de l’IA</h3>
       <p className="muted small">Séparées de tes préférences : elles restent des suppositions tant que tu ne les confirmes pas.</p>
       {hypotheses.length === 0 ? <p className="muted small">Aucune hypothèse pour l’instant.</p> : (
         <ul className="list">{hypotheses.map((h) => <li key={h.id}><span><strong>{h.field}</strong> : {h.value}</span><span className="badge">{h.status}</span></li>)}</ul>
       )}
-    </section>
+    </aside>
+  );
+}
+
+export function PendingQuestions({ projectId, onChange }: { projectId: string; onChange: () => void }) {
+  const { data, error, loading, reload } = useAsync(() => api.questions(projectId), [projectId]);
+  const pending = data?.filter((question) => question.status !== 'repondue');
+  return (
+    <aside className="project-exchanges" aria-labelledby="pending-heading">
+      <h2 id="pending-heading">À traiter</h2>
+      {loading && !data && <Loading />}
+      {error && <ErrorBox message={error} />}
+      {pending?.length === 0 && <p className="muted">Aucune question en attente.</p>}
+      <div className="stack">
+        {pending?.map((question) => (
+          <QuestionCard key={question.id} q={question} projectId={projectId} onSaved={() => { reload(); onChange(); }} />
+        ))}
+      </div>
+    </aside>
   );
 }
 
@@ -108,7 +127,7 @@ function QuestionCard({ q, projectId, onSaved }: { q: QuestionDto; projectId: st
     <form className="card" onSubmit={(e) => { e.preventDefault(); void save(); }}>
       <fieldset style={{ border: 0, padding: 0 }}>
         <legend style={{ padding: 0, fontSize: '1.05rem' }}>{q.prompt}</legend>
-        <p style={{ margin: '8px 0' }}><span className={`badge ${q.status === 'repondue' ? '' : 'accent'}`}>{q.status === 'repondue' ? 'Répondu' : 'En attente de ta réponse'}</span></p>
+        <p style={{ margin: '8px 0' }}><span className={`badge ${q.status === 'repondue' ? '' : 'pending'}`}>{q.status === 'repondue' ? 'Répondu' : 'En attente de ta réponse'}</span></p>
         {q.kind === 'choix_unique' && q.options.map((o) => (
           <label key={o.id} className="checks" style={{ display: 'flex', gap: 8, margin: '6px 0' }}><input type="radio" name={name} checked={value === o.id} onChange={() => setValue(o.id)} />{o.label}</label>))}
         {q.kind === 'choix_multiple' && q.options.map((o) => {

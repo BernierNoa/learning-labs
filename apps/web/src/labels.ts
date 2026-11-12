@@ -27,15 +27,15 @@ export const ANALYSIS_LABELS = { en_attente: 'Analyse en attente de l’agent', 
 
 export function projectNextStep(project: { state: ProjectState; documentCount: number }) {
   switch (project.state) {
-    case 'questions_en_attente': return { path: 'apprentissage#echanges', label: 'Répondre aux questions' };
-    case 'analyse': return { path: 'site#activite', label: 'Suivre l’analyse' };
+    case 'questions_en_attente': return { path: 'apprentissage', label: 'Répondre aux questions' };
+    case 'analyse': return { path: 'site', label: 'Suivre l’analyse' };
     case 'plan_a_valider': return { path: 'plan', label: 'Ouvrir le plan' };
     case 'prototype':
     case 'generation':
     case 'verification':
     case 'apercu_pret':
     case 'publie': return { path: 'site', label: 'Ouvrir le site' };
-    case 'erreur': return { path: 'site#activite', label: 'Voir l’activité' };
+    case 'erreur': return { path: 'site', label: 'Voir l’activité' };
     default: return project.documentCount
       ? { path: 'apprentissage', label: 'Ouvrir le profil' }
       : { path: 'documents', label: 'Ajouter des documents' };
