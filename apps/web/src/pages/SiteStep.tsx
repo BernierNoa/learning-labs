@@ -1,21 +1,15 @@
 import { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import type { EventDto, ProjectState } from '@learning-labs/contracts';
 import { api, API_BASE } from '../api';
 import { useAsync } from '../hooks';
 import { RUN_STATE_LABELS, STEP_LABELS } from '../labels';
-import { Empty, ErrorBox, Loading, NOT_CONFIGURED } from '../ui';
-
-const ACTIONS = [
-  { step: 'prototype', label: 'Essayer un premier module' },
-  { step: 'generation', label: 'Générer le parcours complet' },
-  { step: 'revision', label: 'Demander une modification ciblée' },
-];
+import { Empty, ErrorBox, Loading } from '../ui';
 
 export function SiteStep({ projectId, state, onChange }: { projectId: string; state: ProjectState; onChange: () => void }) {
   const runs = useAsync(() => api.runs(projectId), [projectId]);
   const [msg, setMsg] = useState<string | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
-  const [view, setView] = useState<'ordinateur' | 'mobile'>('ordinateur');
   const [events, setEvents] = useState<EventDto[]>([]);
 
   // Rafraîchit la liste tant qu'une tâche est ouverte.
@@ -38,38 +32,21 @@ export function SiteStep({ projectId, state, onChange }: { projectId: string; st
     return () => es.close();
   }, [projectId, selected]);
 
-  async function trigger(step: string) {
-    setMsg(null);
-    try { await api.createRun(projectId, step); runs.reload(); onChange(); } catch (e) { setMsg((e as Error).message); }
-  }
-
   return (
     <section>
-      <h2 style={{ marginTop: 0 }}>Le site</h2>
-      <div className="alert" role="status">Génération réelle indisponible à cette étape : {NOT_CONFIGURED.toLowerCase()}. Rien n’est simulé.</div>
-      <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
-        {ACTIONS.map((a) => <button key={a.step} className="btn secondary" onClick={() => trigger(a.step)}>{a.label}</button>)}
-      </div>
-      {msg && <ErrorBox message={msg.startsWith(NOT_CONFIGURED) ? `${msg} (aucune tâche n’a été créée)` : msg} />}
-
-      <h3 style={{ marginTop: 32 }}>Aperçu</h3>
-      <div role="group" aria-label="Taille de l’aperçu" style={{ display: 'flex', gap: 8, marginBottom: 12 }}>
-        {(['ordinateur', 'mobile'] as const).map((v) => <button key={v} className={`btn sm ${view === v ? '' : 'secondary'}`} aria-pressed={view === v} onClick={() => setView(v)}>{v === 'ordinateur' ? 'Ordinateur' : 'Mobile'}</button>)}
-      </div>
-      <div className="preview">
-        <div className="frame" style={view === 'mobile' ? { maxWidth: 320 } : undefined}>
-          <div><strong>Aucun aperçu</strong><p className="muted small">{state === 'apercu_pret' || state === 'publie' ? 'Version introuvable.' : 'Le site apparaîtra ici après une génération réussie.'}</p></div>
-        </div>
-        <div className="stack">
-          <div className="card"><h3>Versions</h3><p className="muted small" style={{ margin: 0 }}>Aucune version générée.</p></div>
-          <div className="card"><h3>Ajustements</h3><p className="muted small" style={{ margin: 0 }}>Les demandes de retouche apparaîtront ici.</p></div>
-        </div>
+      <div className="section-heading"><h2>Aperçu du site</h2></div>
+      <div className="site-empty">
+        <Empty title="Aucun aperçu disponible">
+          <p>{state === 'apercu_pret' || state === 'publie' ? 'La version du site est introuvable.' : 'La génération de sites est indisponible actuellement.'}</p>
+          <Link className="btn secondary" to="../plan">Ouvrir le plan</Link>
+        </Empty>
       </div>
 
-      <h3 style={{ marginTop: 32 }}>Tâches</h3>
+      <h3 id="activite">Activité du projet</h3>
+      {msg && <ErrorBox message={msg} />}
       {runs.loading && !runs.data && <Loading />}
       {runs.error && <ErrorBox message={runs.error} />}
-      {runs.data?.length === 0 && <Empty title="Aucune tâche">Les tâches de génération et leurs événements s’afficheront ici.</Empty>}
+      {runs.data?.length === 0 && <Empty title="Aucune tâche">Les analyses et les autres tâches du projet apparaîtront ici.</Empty>}
       <ul className="list">
         {runs.data?.map((r) => (
           <li key={r.id}>

@@ -70,7 +70,7 @@ export function ProjectLayout() {
         <Route index element={<Navigate to={projectNextStep(project).path} replace />} />
         <Route path="documents" element={<DocumentsStep projectId={id} />} />
         <Route path="apprentissage" element={<LearnStep projectId={id} onChange={reload} />} />
-        <Route path="plan" element={<PlanStep projectId={id} onChange={reload} />} />
+        <Route path="plan" element={<PlanStep projectId={id} onChange={reload} awaitingAnswer={project.state === 'questions_en_attente'} />} />
         <Route path="site" element={<SiteStep projectId={id} state={project.state} onChange={reload} />} />
       </Routes>
       </div>
