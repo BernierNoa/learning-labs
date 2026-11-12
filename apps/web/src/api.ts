@@ -7,8 +7,11 @@ export class ApiError extends Error {
   constructor(public status: number, public code: string, message: string) { super(message); }
 }
 
+/** Préfixe des appels API : suit le chemin de base de la construction (`/` ou `/learning/`). */
+export const API_BASE = `${import.meta.env.BASE_URL}api`;
+
 async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
-  const res = await fetch(`/api${path}`, {
+  const res = await fetch(`${API_BASE}${path}`, {
     method,
     headers: body === undefined || body instanceof FormData ? undefined : { 'content-type': 'application/json' },
     body: body === undefined ? undefined : body instanceof FormData ? body : JSON.stringify(body),

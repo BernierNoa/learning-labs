@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { EventDto, ProjectState } from '@learning-labs/contracts';
-import { api } from '../api';
+import { api, API_BASE } from '../api';
 import { useAsync } from '../hooks';
 import { RUN_STATE_LABELS, STEP_LABELS } from '../labels';
 import { Empty, ErrorBox, Loading, NOT_CONFIGURED } from '../ui';
@@ -31,7 +31,7 @@ export function SiteStep({ projectId, state, onChange }: { projectId: string; st
   useEffect(() => {
     setEvents([]);
     if (!selected) return;
-    const es = new EventSource(`/api/projects/${projectId}/runs/${selected}/events/stream`);
+    const es = new EventSource(`${API_BASE}/projects/${projectId}/runs/${selected}/events/stream`);
     const onEvent = (m: MessageEvent) => setEvents((prev) => { const e = JSON.parse(m.data) as EventDto; return prev.some((x) => x.seq === e.seq) ? prev : [...prev, e]; });
     for (const t of ['run.queued', 'run.started', 'run.skill_checked', 'run.awaiting_user', 'run.resumed', 'run.succeeded', 'run.cancelled', 'run.interrupted', 'question.requested', 'plan.proposed', 'design.proposed', 'artifact.ready', 'validation.completed', 'run.failed']) es.addEventListener(t, onEvent);
     es.addEventListener('end', () => es.close());

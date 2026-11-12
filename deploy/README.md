@@ -1,7 +1,10 @@
-# Déploiement (exemples, rien n'est installé automatiquement)
+# Déploiement (modèles)
 
-Ces fichiers sont des **modèles** à adapter. Ils ne modifient ni nginx, ni les DNS, ni les services du serveur.
+Exemple de déploiement sous `https://example.com/learning/` derrière un reverse proxy authentifié (ex. Authelia).
 
-- `learning-labs-api.service` / `learning-labs-worker.service` : unités systemd, exécutées par un utilisateur **non-root** dédié.
-- En production : `NODE_ENV=production`, `AUTH_MODE=proxy`, `PROXY_SHARED_SECRET` (≥ 16 caractères) fourni via un `EnvironmentFile` en 0600, et un reverse proxy authentifié qui supprime puis réinjecte les en-têtes d'identité.
-- Garder `DATA_DIR` hors de tout dossier servi publiquement.
+- Code : `/opt/learning-labs` (clone de ce dépôt) ; construction : `npm ci && WEB_BASE=/learning/ npm run build`.
+- `.env.production.example` → `.env` (0600) ; `PROXY_SHARED_SECRET` généré avec `openssl rand -hex 32`.
+- `learning-labs-api.service` / `learning-labs-worker.service` : unités systemd (utilisateur `learning-labs`, port local 3030).
+- `nginx-learning.conf.example` : snippet nginx (le préfixe `/learning/` est retiré, identité fournie par Authelia).
+- Mise à jour : `git pull && npm ci && WEB_BASE=/learning/ npm run build && sudo systemctl restart learning-labs-api learning-labs-worker`.
+- Aucun fichier de ce dossier ne contient de secret.

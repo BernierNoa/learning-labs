@@ -1,16 +1,21 @@
 [Unit]
-Description=Learning Labs Worker
-After=network.target
+Description=Learning Labs worker (file de tâches, agent Claude Code sous learning-labs)
+After=network.target learning-labs-api.service
 
 [Service]
-User=learninglabs
+Type=simple
+User=learning-labs
+Group=learning-labs
 WorkingDirectory=/opt/learning-labs
-EnvironmentFile=/etc/learning-labs/env
-ExecStart=/usr/bin/node apps/worker/dist/main.js
-Restart=on-failure
+ExecStart=/usr/bin/node --disable-warning=ExperimentalWarning apps/worker/dist/main.js
+Restart=always
+RestartSec=3
 NoNewPrivileges=true
-ProtectSystem=strict
-ReadWritePaths=/var/lib/learning-labs
+PrivateTmp=true
+RestrictSUIDSGID=true
+LockPersonality=true
+KillMode=control-group
+TimeoutStopSec=20
 
 [Install]
 WantedBy=multi-user.target
