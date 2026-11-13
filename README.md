@@ -1,7 +1,7 @@
 # Learning Labs
 
 Plateforme qui transforme des cours et des documents en sites d'apprentissage personnalisés.
-Cette première étape fournit le **socle** : API, base de données, file de tâches, interface de gestion et contrats des connecteurs d'agents. **Aucune génération pédagogique n'est réalisée** : les connecteurs Codex et Claude Code sont déclarés « Connecteur non configuré ».
+Cette première étape fournit le **socle** : API, base de données, file de tâches, interface de gestion et contrats des connecteurs d'agents. **La génération de sites n’est pas encore implémentée**. Par défaut, les connecteurs sont désactivés ; Claude Code peut être activé pour les étapes « analyse » et « plan ». Codex reste non configuré.
 
 ## Stack
 
@@ -14,7 +14,7 @@ Cette première étape fournit le **socle** : API, base de données, file de tâ
 | Worker | processus séparé (`apps/worker`) qui lit la file persistée dans SQLite |
 | Suivi des tâches | Server-Sent Events |
 | Contrats | schémas zod partagés (`packages/contracts`) |
-| Connecteurs IA | interface commune + adaptateurs désactivés (`packages/agent-adapters`) |
+| Connecteurs IA | interface commune, Claude Code activable (analyse / plan), Codex désactivé (`packages/agent-adapters`) |
 
 ## Prérequis
 
@@ -116,13 +116,13 @@ Usage actuel : **une seule personne**. En développement (`AUTH_MODE=dev`), tu e
 - Reprise : quand toutes les questions d'une tâche sont répondues, elle repart dans la file et le worker appelle `adapter.resume` avec les réponses.
 - Interface : événements en direct (SSE), annulation de tâche, désarchivage.
 - Réglages et état des connecteurs (jamais de secret ni de chemin serveur exposé).
-- Refus explicite `409 Connecteur non configuré` pour toute fonction nécessitant l'agent.
+- Refus explicite `409 CONNECTOR_NOT_CONFIGURED` si le connecteur est indisponible ; `409 STEP_NOT_SUPPORTED` si l’étape demandée n’est pas prise en charge.
 
 ## À implémenter
 
 - Connexion de Claude Code pour l'utilisateur de l'agent (`claude login`, manuel) puis essai réel ; adaptateur Codex ; étapes prototype / génération / vérification / retouche.
 - Extraction du contenu des documents (états d'analyse).
-- Espaces de travail isolés, exécution sans root, génération et aperçu du site, publication, origine distincte pour les aperçus.
+- Génération et aperçu du site, publication, origine distincte pour les aperçus (les espaces de travail par exécution et le lancement de Claude Code sans root sont déjà implémentés).
 - Progression d'apprentissage côté site publié (tables et dépôt prêts, pas d'API).
 - Authentification multi-utilisateur réelle.
 
