@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import type { EventDto, ProjectState } from '@learning-labs/contracts';
 import { api, API_BASE } from '../api';
 import { useAsync } from '../hooks';
@@ -9,7 +9,12 @@ import { Empty, ErrorBox, Loading } from '../ui';
 export function SiteStep({ projectId, state, onChange }: { projectId: string; state: ProjectState; onChange: () => void }) {
   const runs = useAsync(() => api.runs(projectId), [projectId]);
   const [msg, setMsg] = useState<string | null>(null);
-  const [selected, setSelected] = useState<string | null>(null);
+  const [searchParams] = useSearchParams();
+  const launchedRun = searchParams.get('run');
+  const [selected, setSelected] = useState(launchedRun);
+  useEffect(() => {
+    if (launchedRun) document.getElementById('activite')?.scrollIntoView();
+  }, [launchedRun]);
   const [events, setEvents] = useState<EventDto[]>([]);
 
   // Rafraîchit la liste tant qu'une tâche est ouverte.
@@ -43,6 +48,9 @@ export function SiteStep({ projectId, state, onChange }: { projectId: string; st
       </div>
 
       <h3 id="activite">Activité du projet</h3>
+      {state === 'questions_en_attente' && (
+        <Link className="btn" to="../apprentissage">Répondre aux questions</Link>
+      )}
       {msg && <ErrorBox message={msg} />}
       {runs.loading && !runs.data && <Loading />}
       {runs.error && <ErrorBox message={runs.error} />}

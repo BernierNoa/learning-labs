@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { ACTIVITY_TYPES, type PlanModule } from '@learning-labs/contracts';
 import { api } from '../api';
 import { useAsync } from '../hooks';
@@ -10,6 +11,7 @@ const uid = () => Math.random().toString(36).slice(2, 10);
 const newModule = (): PlanModule => ({ id: `m-${uid()}`, title: '', objective: '', prerequisites: [], sources: [], activities: [] });
 
 export function PlanStep({ projectId, onChange, awaitingAnswer }: { projectId: string; onChange: () => void; awaitingAnswer: boolean }) {
+  const navigate = useNavigate();
   const plan = useAsync(() => api.plan(projectId), [projectId]);
   const docs = useAsync(() => api.documents(projectId), [projectId]);
   const [modules, setModules] = useState<PlanModule[]>([]);
@@ -17,9 +19,16 @@ export function PlanStep({ projectId, onChange, awaitingAnswer }: { projectId: s
   const [version, setVersion] = useState(0);
   const [msg, setMsg] = useState<{ kind: 'ok' | 'error' | 'info'; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
+  const [launching, setLaunching] = useState(false);
+  const [savedModules, setSavedModules] = useState<PlanModule[]>([]);
 
   useEffect(() => {
-    if (plan.data !== undefined) { setModules(plan.data?.content.modules ?? []); setVersion(plan.data?.version ?? 0); }
+    if (plan.data !== undefined) {
+      const items = plan.data?.content.modules ?? [];
+      setModules(items);
+      setSavedModules(items);
+      setVersion(plan.data?.version ?? 0);
+    }
   }, [plan.data]);
 
   if (plan.loading && plan.data === undefined) return <Loading />;
@@ -30,8 +39,30 @@ export function PlanStep({ projectId, onChange, awaitingAnswer }: { projectId: s
     setBusy(true); setMsg(null);
     try {
       const saved = await api.savePlan(projectId, { modules }, version);
+      setSavedModules(modules);
       setVersion(saved.version); setMsg({ kind: 'ok', text: `Plan enregistré (version ${saved.version}).` }); onChange();
     } catch (e) { setMsg({ kind: 'error', text: (e as Error).message }); } finally { setBusy(false); }
+  }
+
+  async function launchAgent() {
+    setLaunching(true);
+    setMsg(null);
+    try {
+      // L’agent lit la dernière version enregistrée du plan.
+      if (modules !== savedModules) {
+        const saved = await api.savePlan(projectId, { modules }, version);
+        setSavedModules(modules);
+        setVersion(saved.version);
+        onChange();
+      }
+      const run = await api.createRun(projectId, 'plan');
+      onChange();
+      navigate(`../site?run=${encodeURIComponent(run.id)}#activite`);
+    } catch (error) {
+      setMsg({ kind: 'error', text: (error as Error).message });
+    } finally {
+      setLaunching(false);
+    }
   }
 
   return (
@@ -97,8 +128,12 @@ export function PlanStep({ projectId, onChange, awaitingAnswer }: { projectId: s
           setModules((items) => [...items, module]);
           setExpanded((ids) => [...ids, module.id]);
         }}>Ajouter un module</button>
-        <button className="btn" disabled={busy || modules.length === 0} onClick={save}>{busy ? 'Enregistrement…' : 'Enregistrer le plan'}</button>
+        <button className="btn secondary" disabled={busy || launching || modules.length === 0} onClick={save}>{busy ? 'Enregistrement…' : 'Enregistrer le plan'}</button>
+        <button className="btn" disabled={busy || launching || awaitingAnswer} onClick={launchAgent}>
+          {launching ? 'Lancement…' : 'Lancer l’IA sur le plan'}
+        </button>
       </div>
+      <p className="muted small">L’IA lit tes documents et ton plan, puis peut proposer une nouvelle version.</p>
     </section>
     {awaitingAnswer && <PendingQuestions projectId={projectId} onChange={onChange} />}
     </div>
