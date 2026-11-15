@@ -1,9 +1,10 @@
-import { Link, NavLink, Route, Routes } from 'react-router-dom';
+import { Link, NavLink, Route, Routes, useMatch } from 'react-router-dom';
 import { api } from './api';
 import { useAsync } from './hooks';
 import { Dashboard } from './pages/Dashboard';
 import { NewProject } from './pages/NewProject';
 import { ProjectLayout } from './pages/ProjectLayout';
+import { CoursePage } from './pages/CoursePage';
 import { Settings } from './pages/Settings';
 
 function ConnectorPill() {
@@ -18,6 +19,9 @@ function ConnectorPill() {
 }
 
 export function App() {
+  const course = useMatch('/projets/:id/cours/:siteId');
+  if (course) return <CoursePage key={course.pathname} projectId={course.params.id!} siteId={course.params.siteId!} />;
+
   return (
     <>
       <a href="#contenu" className="skip">Aller au contenu</a>

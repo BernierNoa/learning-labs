@@ -91,11 +91,12 @@ export function CreationStep({ projectId, onChange }: { projectId: string; onCha
     </>}
     {creatingSite && run && !running && <>
       {data.site && <>
+        <div><Link className="btn secondary" to={`../cours/${data.site.id}`}>Ouvrir en pleine page</Link></div>
         <CoursePreview key={data.site.id} projectId={projectId} siteId={data.site.id} />
         <div className="plan-actions">
           {data.approvedSiteId === data.site.id ? <>
             <p role="status">Cette version est validée.</p>
-            <Link className="btn" to="../site">Ouvrir le site d’apprentissage</Link>
+            <Link className="btn" to={`../cours/${data.site.id}`}>Ouvrir le site d’apprentissage</Link>
           </> : <button className="btn" disabled={busy}
             onClick={() => act(() => api.approveCreationSite(projectId, data.site!.id))}>Valider cette version</button>}
         </div>

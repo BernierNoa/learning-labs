@@ -43,7 +43,10 @@ export function SiteStep({ projectId, state, onChange }: { projectId: string; st
     <section>
       <div className="section-heading"><h2>Aperçu du site</h2></div>
       {creation.loading && !creation.data ? <Loading /> : creation.error ? <ErrorBox message={creation.error} /> :
-        creation.data?.approvedSiteId ? <CoursePreview key={creation.data.approvedSiteId} projectId={projectId} siteId={creation.data.approvedSiteId} /> :
+        creation.data?.approvedSiteId ? <>
+          <p><Link className="btn" to={`../cours/${creation.data.approvedSiteId}`}>Ouvrir le site d’apprentissage</Link></p>
+          <CoursePreview key={creation.data.approvedSiteId} projectId={projectId} siteId={creation.data.approvedSiteId} />
+        </> :
         <div className="site-empty">
           <Empty title="Aucun site validé">
             <Link className="btn secondary" to="../creation">{creation.data?.site ? 'Essayer et valider l’aperçu' : 'Ouvrir le parcours de création'}</Link>
