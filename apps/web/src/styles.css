@@ -288,3 +288,53 @@ input[type=checkbox], input[type=radio] { accent-color: var(--accent); }
 }
 .course-lesson p, .course-exercise legend, .course-answer p { white-space: pre-wrap; }
 .course-reader .course-lesson h2 { margin: 0 0 .5rem; font-size: clamp(1.25rem, 2vw, 1.65rem); }
+
+.lesson-reader { min-width: 0; max-width: 64rem; display: grid; gap: .9rem; }
+.lesson-picker {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: .5rem 1rem;
+}
+.lesson-picker label { color: var(--course-accent); font-weight: 700; }
+.lesson-picker select { width: min(100%, 32rem); min-height: 44px; }
+.lesson-paper {
+  color: #252b2b;
+  background: #f6f3eb;
+  padding: clamp(1.3rem, 4vw, 3.75rem);
+  border-radius: 1.15rem;
+}
+.lesson-paper h2 {
+  color: #222a2b;
+  font: 400 clamp(2.15rem, 4.3vw, 3.75rem)/1.02 var(--display);
+  margin: 0 0 clamp(1.1rem, 3vw, 2rem);
+  max-width: 24ch;
+  overflow-wrap: anywhere;
+  scroll-margin-top: 1.5rem;
+}
+.lesson-paper h2:focus-visible { outline-color: #245e67; }
+.lesson-prose {
+  display: grid;
+  gap: 1.1rem;
+  max-width: 66ch;
+  font-size: clamp(1.055rem, 1.45vw, 1.18rem);
+  line-height: 1.65;
+}
+.lesson-prose p { margin: 0; white-space: pre-wrap; }
+.lesson-callout {
+  padding: .9rem 1.1rem;
+  background: #e8edf1;
+  border-inline-start: .25rem solid #3e6884;
+  border-radius: .15rem .55rem .55rem .15rem;
+}
+.lesson-callout--analogy { background: #e6ede4; border-color: #4a765d; }
+.lesson-callout--note { background: #f0e8d4; border-color: #8b6426; }
+.lesson-callout strong { display: block; margin-bottom: .15rem; }
+.learning-course code { padding: .06em .28em; border-radius: .25em; background: var(--surface-2); color: var(--accent-strong); overflow-wrap: anywhere; }
+.lesson-paper code { color: #164954; background: #dde6e4; }
+.lesson-controls { display: flex; flex-wrap: wrap; gap: .65rem; }
+.lesson-controls > :last-child { margin-inline-start: auto; }
+@media (max-width: 480px) {
+  .lesson-controls > :last-child { margin-inline-start: 0; }
+}

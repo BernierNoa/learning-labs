@@ -4,6 +4,7 @@ import type { Course } from '@learning-labs/contracts';
 import { api } from '../api';
 import { useAsync } from '../hooks';
 import { ErrorBox, Loading } from '../ui';
+import { CourseLessonReader, LessonText } from './CourseLessonReader';
 
 type Activity = Course['modules'][number]['activities'][number];
 type Exercise = Extract<Activity, { kind: 'quiz' | 'pratique' }>;
@@ -84,16 +85,18 @@ export function CoursePreview({ projectId, siteId, standalone = false }: { proje
       </nav>
       <article key={module.id} className="stack">
         <ModuleTitle id={moduleId} tabIndex={-1}>{module.title}</ModuleTitle>
-        {module.objective && <p className="course-objective">{module.objective}</p>}
+        {module.objective && <p className="course-objective"><LessonText text={module.objective} /></p>}
         {standalone && <nav className="course-section-links" aria-label="Dans ce module">
           <a href={`#${moduleId}-lecons`}>Leçons</a>
           {module.activities.length > 0 && <a href={`#${moduleId}-activites`}>Activités</a>}
           <a href={`#${moduleId}-memo`}>À retenir</a>
         </nav>}
         <div id={`${moduleId}-lecons`} className="course-sections">
-        {content.lessons.map((lesson, index) => <section key={index} className="course-lesson">
+        {standalone ? <CourseLessonReader lessons={content.lessons}
+          nextSection={`${moduleId}-${module.activities.length ? 'activites' : 'memo'}`} /> :
+          content.lessons.map((lesson, index) => <section key={index} className="course-lesson">
           <SectionTitle>{lesson.title}</SectionTitle>
-          {lesson.paragraphs.map((paragraph, paragraphIndex) => <p key={paragraphIndex}>{paragraph}</p>)}
+          {lesson.paragraphs.map((paragraph, paragraphIndex) => <p key={paragraphIndex}><LessonText text={paragraph} /></p>)}
         </section>)}
         </div>
         <div id={`${moduleId}-activites`} className="course-sections">
@@ -103,11 +106,11 @@ export function CoursePreview({ projectId, siteId, standalone = false }: { proje
             modules={plan.modules} openModule={openModule} />;
           return activity.kind === 'lecture' ? <section key={activity.activityId} className="course-lesson">
             <SectionTitle>{activity.title}</SectionTitle>
-            {activity.paragraphs.map((paragraph, index) => <p key={index}>{paragraph}</p>)}
+            {activity.paragraphs.map((paragraph, index) => <p key={index}><LessonText text={paragraph} /></p>)}
           </section> : <CourseExercise key={activity.activityId} exercise={activity} />;
         })}
         </div>
-        <section id={`${moduleId}-memo`} className="course-lesson course-recap"><SectionTitle>À retenir</SectionTitle><p>{content.recap}</p></section>
+        <section id={`${moduleId}-memo`} className="course-lesson course-recap"><SectionTitle>À retenir</SectionTitle><p><LessonText text={content.recap} /></p></section>
         {plan.modules.length > 1 && <div className="course-next">
           <span className="muted small">{new Set(standalone ? [...visited, module.id] : [...visited, module.id, plan.modules[0]!.id]).size} / {plan.modules.length} modules consultés</span>
           {plan.modules[plan.modules.indexOf(module) + 1] && <button className="btn secondary"
