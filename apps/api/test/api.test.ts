@@ -340,13 +340,20 @@ describe('création du parcours', () => {
       prerequisites: [], sources: [],
       activities: [{ id: 'quiz-1', type: 'quiz', title: 'Pile ou face', description: '' }],
     }] };
+    const firstQuestion = {
+      prompt: 'Quelle est la probabilité de pile ?', hints: ['Compte les issues possibles.'],
+      choices: ['1/2', '1/3'], correctIndex: 0,
+      explanation: 'Une seule des deux issues équiprobables est favorable.', reviewModuleId: 'm1',
+    };
     const course = { title: 'Les probabilités', introduction: 'Calcule tes premières probabilités.', modules: [{
       moduleId: 'm1',
       lessons: [{ title: 'Deux issues équiprobables', paragraphs: ['Une pièce équilibrée donne pile une fois sur deux en moyenne.'] }],
       activities: [{
-        kind: 'quiz', activityId: 'quiz-1', title: 'Pile ou face', prompt: 'Quelle est la probabilité de pile ?',
-        hints: ['Compte les issues possibles.'], choices: ['1/2', '1/3'], correctIndex: 0,
-        explanation: 'Une seule des deux issues équiprobables est favorable.',
+        kind: 'quiz_series', activityId: 'quiz-1', title: 'Pile ou face',
+        questions: [firstQuestion, {
+          prompt: 'Combien d’issues y a-t-il ?', choices: ['Une', 'Deux'], correctIndex: 1,
+          hints: [], explanation: 'Pile et face sont les deux issues.', reviewModuleId: 'm1',
+        }],
       }],
       recap: 'Divise le nombre d’issues favorables par le nombre total d’issues équiprobables.',
     }] };
@@ -394,7 +401,7 @@ describe('création du parcours', () => {
     await post('/creation/approve-plan', { runId: reviewedPlan.run.id, planVersion: 1 });
     await work();
     const failed = (await get('/creation')).json();
-    expect(failed).toMatchObject({ site: null, run: { state: 'echouee', error: expect.stringContaining('INVALID_COURSE') } });
+    expect(failed).toMatchObject({ site: null, run: { state: 'echouee', error: expect.stringContaining('Activités manquantes dans Probabilités : quiz-1') } });
     omitActivity = false;
     await post('/creation/site', { runId: failed.run.id });
     await work();

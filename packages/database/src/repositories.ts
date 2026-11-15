@@ -404,18 +404,27 @@ export function createRepositories(db: Db) {
             return runs.fail(id, 'INVALID_COURSE', 'Le cours ou son plan validé est absent.');
           }
           const actual = new Map(course.modules.map((module) => [module.moduleId, module]));
-          const incomplete = plan.data.modules.find((module) => {
+          for (const module of plan.data.modules) {
             const generated = actual.get(module.id);
-            if (!generated) return true;
-            const expected = new Map(module.activities.map((activity) => [activity.id, activity.type]));
-            return generated.activities.length !== expected.size || generated.activities.some((activity) => {
-              const type = expected.get(activity.activityId);
-              return !type || (type === 'lecture' ? activity.kind !== 'lecture'
-                : type === 'quiz' ? activity.kind !== 'quiz' : activity.kind === 'lecture');
-            });
-          });
-          if (incomplete || actual.size !== plan.data.modules.length) {
-            return runs.fail(id, 'INVALID_COURSE', 'Le cours ne couvre pas les modules et activités du plan validé.');
+            if (!generated) return runs.fail(id, 'INVALID_COURSE', `Module manquant : ${module.title} (${module.id}).`);
+            const expected = new Map(module.activities.map((activity) => [activity.id, activity]));
+            for (const activity of generated.activities) {
+              const planned = expected.get(activity.activityId);
+              if (!planned) return runs.fail(id, 'INVALID_COURSE', `Activité hors plan dans ${module.title} : ${activity.activityId}.`);
+              const isQuiz = activity.kind === 'quiz' || activity.kind === 'quiz_series';
+              const matches = planned.type === 'lecture' ? activity.kind === 'lecture'
+                : planned.type === 'quiz' ? isQuiz : activity.kind !== 'lecture';
+              if (!matches) {
+                return runs.fail(id, 'INVALID_COURSE', `Format incorrect pour « ${planned.title} » (${planned.id}) dans « ${module.title} » : ${activity.kind} pour une activité de type ${planned.type}.`);
+              }
+              expected.delete(activity.activityId);
+            }
+            if (expected.size) {
+              return runs.fail(id, 'INVALID_COURSE', `Activités manquantes dans ${module.title} : ${[...expected.keys()].join(', ')}.`);
+            }
+          }
+          if (actual.size !== plan.data.modules.length) {
+            return runs.fail(id, 'INVALID_COURSE', 'Le cours contient des modules absents du plan validé.');
           }
           siteVersions.create(r.project_id, id, { course, plan: plan.data }, null);
         }

@@ -5,7 +5,8 @@ import { useAsync } from '../hooks';
 import { ErrorBox, Loading } from '../ui';
 
 type Activity = Course['modules'][number]['activities'][number];
-type Exercise = Exclude<Activity, { kind: 'lecture' }>;
+type Exercise = Extract<Activity, { kind: 'quiz' | 'pratique' }>;
+type QuizSeries = Extract<Activity, { kind: 'quiz_series' }>;
 
 export function CoursePreview({ projectId, siteId }: { projectId: string; siteId: string }) {
   const { data, error } = useAsync(() => api.creationSite(projectId, siteId), [projectId, siteId]);
@@ -50,6 +51,8 @@ export function CoursePreview({ projectId, siteId }: { projectId: string; siteId
         </section>)}
         {module.activities.map((planned) => {
           const activity = content.activities.find((item) => item.activityId === planned.id)!;
+          if (activity.kind === 'quiz_series') return <CourseQuizSeries key={activity.activityId} quiz={activity}
+            modules={plan.modules} openModule={openModule} />;
           return activity.kind === 'lecture' ? <section key={activity.activityId} className="course-lesson">
             <h5>{activity.title}</h5>
             {activity.paragraphs.map((paragraph, index) => <p key={index}>{paragraph}</p>)}
@@ -66,7 +69,44 @@ export function CoursePreview({ projectId, siteId }: { projectId: string; siteId
   </section>;
 }
 
-function CourseExercise({ exercise }: { exercise: Exercise }) {
+function CourseQuizSeries({ quiz, modules, openModule }: {
+  quiz: QuizSeries;
+  modules: { id: string; title: string }[];
+  openModule: (id: string) => void;
+}) {
+  const [answers, setAnswers] = useState<Record<number, boolean>>({});
+  const completed = Object.keys(answers).length;
+  const correct = Object.values(answers).filter(Boolean).length;
+  const review = new Set(quiz.questions.flatMap((question, index) =>
+    answers[index] === false && question.reviewModuleId ? [question.reviewModuleId] : []));
+  function record(index: number, result: boolean | null) {
+    setAnswers((current) => {
+      const next = { ...current };
+      if (result === null) delete next[index];
+      else next[index] = result;
+      return next;
+    });
+  }
+
+  return <section className="stack">
+    <h5>{quiz.title}</h5>
+    <p role="status">{completed} / {quiz.questions.length} questions corrigées</p>
+    {quiz.questions.map((question, index) => <CourseExercise key={index}
+      exercise={{ ...question, kind: 'quiz', activityId: quiz.activityId, title: `Question ${index + 1}` }}
+      onCheck={(result) => record(index, result)} />)}
+    {completed === quiz.questions.length && <div className="course-answer">
+      <strong>Bilan · {correct} / {quiz.questions.length} bonnes réponses</strong>
+      {review.size > 0 && <>
+        <p>Modules à revoir</p>
+        <ul>{modules.filter((module) => review.has(module.id)).map((module) => <li key={module.id}>
+          <button type="button" className="btn secondary sm" onClick={() => openModule(module.id)}>{module.title}</button>
+        </li>)}</ul>
+      </>}
+    </div>}
+  </section>;
+}
+
+function CourseExercise({ exercise, onCheck }: { exercise: Exercise; onCheck?: (result: boolean | null) => void }) {
   const id = useId();
   const [answer, setAnswer] = useState<number | null>(null);
   const [draft, setDraft] = useState('');
@@ -79,9 +119,15 @@ function CourseExercise({ exercise }: { exercise: Exercise }) {
     setDraft('');
     setHintCount(0);
     setChecked(false);
+    onCheck?.(null);
   }
 
-  return <form className="course-exercise stack" onSubmit={(event) => { event.preventDefault(); setChecked(true); }}>
+  return <form className="course-exercise stack" onSubmit={(event) => {
+    event.preventDefault();
+    if (!canCheck || checked) return;
+    setChecked(true);
+    if (exercise.kind === 'quiz') onCheck?.(answer === exercise.correctIndex);
+  }}>
     <h5>{exercise.title}</h5>
     {exercise.kind === 'quiz' ? <fieldset disabled={checked}>
       <legend>{exercise.prompt}</legend>
