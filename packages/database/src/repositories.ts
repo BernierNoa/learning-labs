@@ -295,6 +295,7 @@ export function createRepositories(db: Db) {
   const runs = {
     get(id: string): RunDto | undefined { const r = getRunRow(id); return r ? runDto(r) : undefined; },
     getInput(id: string): unknown { const r = getRunRow(id); return r ? JSON.parse(r.input) : undefined; },
+    getResult(id: string): unknown { const row = getRunRow(id); return row?.result ? JSON.parse(row.result) : null; },
     listForProject(projectId: string, limit = 50): RunDto[] {
       return q(db, 'SELECT * FROM runs WHERE project_id = ? ORDER BY created_at DESC, rowid DESC LIMIT ?', projectId, limit).map(runDto);
     },

@@ -92,9 +92,9 @@ function Exchanges({ projectId, hypotheses, onChange }: { projectId: string; hyp
   );
 }
 
-export function PendingQuestions({ projectId, onChange }: { projectId: string; onChange: () => void }) {
+export function PendingQuestions({ projectId, onChange, runId }: { projectId: string; onChange: () => void; runId?: string }) {
   const { data, error, loading, reload } = useAsync(() => api.questions(projectId), [projectId]);
-  const pending = data?.filter((question) => question.status !== 'repondue');
+  const pending = data?.filter((question) => question.status !== 'repondue' && (!runId || question.runId === runId));
   return (
     <aside className="project-exchanges" aria-labelledby="pending-heading">
       <h2 id="pending-heading">À traiter</h2>

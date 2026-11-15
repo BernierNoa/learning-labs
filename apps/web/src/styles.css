@@ -162,3 +162,6 @@ input[type=checkbox], input[type=radio] { accent-color: var(--accent); }
 @media (prefers-reduced-motion: no-preference) {
   .btn, .steps a, .module-toggle { transition: background-color 150ms ease, border-color 150ms ease; }
 }
+
+.creation-entry { margin: 1.5rem 0; }
+.creation-entry .btn { font-size: 1.125rem; padding: .85rem 1.25rem; }

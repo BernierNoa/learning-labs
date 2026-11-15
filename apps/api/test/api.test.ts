@@ -286,3 +286,29 @@ describe('reprise et flux d\'événements', () => {
     expect(text).toContain('event: end');
   });
 });
+
+describe('création du parcours', () => {
+  it('déduplique le lancement et valide seulement le profil présenté après l’analyse', async () => {
+    const adapter = new ScriptedAdapter('claude_code', async () => { throw new Error('unused'); });
+    const { app, repos } = await setup({ AGENT_PROVIDER: 'claude_code' }, new AdapterRegistry([adapter]));
+    const project = await createProject(app);
+    const base = `/api/projects/${project.id}`;
+    const start = () => app.inject({ method: 'POST', url: `${base}/creation/analyse` });
+    const [first, duplicate] = await Promise.all([start(), start()]);
+    expect(first.statusCode).toBe(200);
+    const { run, profileVersion } = first.json();
+    expect(duplicate.json().run.id).toBe(run.id);
+
+    const approve = (version: string | null) => app.inject({
+      method: 'POST', url: `${base}/creation/approve-profile`,
+      payload: { runId: run.id, profileVersion: version },
+    });
+    expect((await approve(profileVersion)).statusCode).toBe(409);
+    repos.runs.claimNext('test');
+    repos.runs.complete(run.id, { summary: 'Objectif clarifié', validation: { passed: true, checks: [{ name: 'Profil relu', passed: true }] } });
+    expect((await app.inject(`${base}/creation`)).json().summary).toBe('Objectif clarifié');
+    const edited = repos.profiles.update(project.id, { objective: 'Appliquer les probabilités' });
+    expect((await approve(profileVersion)).statusCode).toBe(409);
+    expect((await approve(edited.updatedAt)).json().profileApproved).toBe(true);
+  });
+});

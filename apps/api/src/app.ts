@@ -16,6 +16,7 @@ import { DocumentStorage } from './storage';
 import { registerProjectRoutes } from './routes/projects';
 import { registerDocumentRoutes } from './routes/documents';
 import { registerLearningRoutes } from './routes/learning';
+import { registerCreationRoutes } from './routes/creation';
 import { registerRunRoutes } from './routes/runs';
 import { registerSettingsRoutes } from './routes/settings';
 import { registerMcpRoutes } from './mcp';
@@ -101,6 +102,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
       registerProjectRoutes(secured, ctx);
       registerDocumentRoutes(secured, ctx);
       registerLearningRoutes(secured, ctx);
+      registerCreationRoutes(secured, ctx);
       registerRunRoutes(secured, ctx);
       registerSettingsRoutes(secured, ctx);
     });

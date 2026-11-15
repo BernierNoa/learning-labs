@@ -7,6 +7,7 @@ import { ErrorBox, Loading } from '../ui';
 import { DocumentsStep } from './DocumentsStep';
 import { LearnStep } from './LearnStep';
 import { PlanStep } from './PlanStep';
+import { CreationStep } from './CreationStep';
 import { SiteStep } from './SiteStep';
 
 export function ProjectLayout() {
@@ -55,6 +56,10 @@ export function ProjectLayout() {
       </div>
       {msg && <ErrorBox message={msg} />}
 
+      <div className="creation-entry">
+        <Link className="btn" to="creation">Créer mon parcours avec l’IA</Link>
+      </div>
+
       <div className="project-workspace">
       <nav aria-label="Étapes du projet">
         <ol className="steps">
@@ -68,6 +73,7 @@ export function ProjectLayout() {
       <div className="workspace-content">
       <Routes>
         <Route index element={<Navigate to={projectNextStep(project).path} replace />} />
+        <Route path="creation" element={<CreationStep key={id} projectId={id} onChange={reload} />} />
         <Route path="documents" element={<DocumentsStep projectId={id} />} />
         <Route path="apprentissage" element={<LearnStep projectId={id} onChange={reload} />} />
         <Route path="plan" element={<PlanStep projectId={id} onChange={reload} awaitingAnswer={project.state === 'questions_en_attente'} />} />

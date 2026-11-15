@@ -11,7 +11,12 @@ export function writableProject(ctx: Ctx, userId: string, projectId: string) {
 }
 
 export async function requestRun(ctx: Ctx, userId: string, projectId: string, input: RunCreateInput) {
-  const p = ownedProject(ctx, userId, projectId);
+  const p = writableProject(ctx, userId, projectId);
+  const prepared = await prepareRun(ctx, input);
+  return ctx.repos.runs.enqueue({ projectId: p.id, step: input.step, ...prepared });
+}
+
+export async function prepareRun(ctx: Ctx, input: RunCreateInput) {
   const provider: ProviderId | undefined = input.provider ?? (ctx.config.agentProvider === 'none' ? undefined : ctx.config.agentProvider);
   const adapter = provider ? ctx.adapters.get(provider) : undefined;
   const status = adapter ? await adapter.checkAvailability() : undefined;
@@ -21,7 +26,7 @@ export async function requestRun(ctx: Ctx, userId: string, projectId: string, in
   if (!adapter.supportedSteps.includes(input.step)) {
     throw new ApiError(409, 'STEP_NOT_SUPPORTED', `Étape « ${input.step} » non disponible avec ce connecteur`, { provider, supported: adapter.supportedSteps });
   }
-  return ctx.repos.runs.enqueue({ projectId: p.id, step: input.step, provider, guide: await ctx.guide() });
+  return { provider, guide: await ctx.guide() };
 }
 
 export function savePlan(ctx: Ctx, userId: string, projectId: string, body: unknown) {
