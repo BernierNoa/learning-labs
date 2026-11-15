@@ -36,6 +36,11 @@ const q = { type: 'question.requested', payload: { questionId: 'q1', kind: 'text
 if (sc === 'complete') { fs.writeFileSync('result.json', JSON.stringify(ok)); }
 else if (sc === 'question') { fs.appendFileSync('events.jsonl', JSON.stringify(q) + '\\n'); }
 else if (sc === 'bad-event') { fs.appendFileSync('events.jsonl', '{"type":"inconnu"}\\n'); fs.writeFileSync('result.json', JSON.stringify(ok)); }
+else if (sc === 'quota') {
+  fs.writeFileSync('result.json', JSON.stringify(ok));
+  console.log(JSON.stringify({type:'result',is_error:true,result:"You've hit your session limit"}));
+  process.exit(1);
+}
 else if (sc === 'fail') { console.error('boum'); process.exit(3); }
 else if (sc === 'hang') { setInterval(() => {}, 1000); return; }
 else if (sc === 'nothing') { }

@@ -88,6 +88,30 @@ describe('ClaudeCodeAdapter', () => {
     expect(await none.adapter.start(none.req, none.sink)).toMatchObject({ kind: 'failed', code: 'NO_RESULT' });
   });
 
+  it('indexe les modules de la version précédente sans les dupliquer dans le contexte', async () => {
+    const t = setup({ FAKE_SCENARIO: 'complete' });
+    const module = {
+      moduleId: 'm1', lessons: [{ title: 'Leçon', paragraphs: ['Exemple'] }], activities: [], recap: 'Synthèse',
+    };
+    await t.adapter.start({
+      ...t.req, step: 'generation', context: {
+        ...t.req.context,
+        previousCourse: { title: 'Cours', introduction: 'Introduction', theme: 'sauge', modules: [module] },
+      },
+    }, t.sink);
+    const readJson = (path: string) => JSON.parse(readFileSync(join(t.workspaceDir, path), 'utf8'));
+    const context = readJson('context.json');
+    expect(context.context.previousCourse).toBeUndefined();
+    expect(readJson(context.previousCourseFile).modules).toEqual([{ moduleId: 'm1', file: 'previous-modules/1.json' }]);
+    expect(readJson('previous-modules/1.json')).toEqual(module);
+  });
+
+  it('récupère le résultat écrit avant la limite de quota lors de la génération', async () => {
+    const t = setup({ FAKE_SCENARIO: 'quota' });
+    expect(await t.adapter.start({ ...t.req, step: 'generation' }, t.sink)).toMatchObject({ kind: 'completed' });
+    expect(await t.adapter.start(t.req, t.sink)).toMatchObject({ kind: 'failed', code: 'AGENT_ERROR' });
+  });
+
   it('refuse explicitement une étape non prise en charge, sans lancer l\'agent', async () => {
     const t = setup({ FAKE_SCENARIO: 'complete' });
     expect(await t.adapter.start({ ...t.req, step: 'verification' }, t.sink)).toMatchObject({ kind: 'failed', code: 'STEP_NOT_SUPPORTED' });
@@ -148,5 +172,9 @@ describe('consigne', () => {
     const p = buildPrompt({ step: 'plan', guide: { version: null, digest: null } }, false);
     for (const v of ['lecture', 'exercice', 'quiz', 'experience', 'projet', 'choix_unique', 'choix_multiple', 'texte_libre']) expect(p).toContain(v);
     expect(p).toContain('"payload"');
+    expect(p).not.toContain('quiz_series');
+    const resumed = buildPrompt({ step: 'plan', guide: { version: null, digest: null } }, true);
+    expect(resumed.length).toBeLessThan(p.length / 3);
+    expect(resumed).toContain('newAnswers');
   });
 });

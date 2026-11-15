@@ -1,7 +1,7 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import {
   canTransitionProject, canTransitionRun, DEFAULT_PROFILE, STEP_PROJECT_STATES,
-  agentEventSchema, platformEventSchema, runResultSchema, planContentSchema,
+  agentEventSchema, platformEventSchema, runResultSchema, planContentSchema, courseSchema,
   type AgentEvent, type DocumentDto, type DocumentType, type EventDto, type HypothesisDto, type PlanContent,
   type PlanVersionDto, type ProfileDto, type ProfileInput, type ProjectDto, type ProjectState, type ProviderId,
   type QuestionDto, type QuestionKind, type RunDto, type RunState, type RunStep, type PlatformEvent,
@@ -381,6 +381,20 @@ export function createRepositories(db: Db) {
       return transaction(db, () => {
         const r = getRunRow(id);
         if (!r) throw new DomainError('NOT_FOUND', 'Exécution introuvable');
+        const input = JSON.parse(r.input);
+        if (r.step === 'generation' && result && typeof result === 'object'
+          && 'reusePreviousModules' in result && result.reusePreviousModules === true) {
+          const previous = courseSchema.safeParse(input.previousCourse);
+          const course = 'course' in result ? result.course : null;
+          if (!previous.success || !course || typeof course !== 'object' || !('modules' in course) || !Array.isArray(course.modules)) {
+            return runs.fail(id, 'INVALID_COURSE', 'La retouche partielle exige un cours précédent et une liste de modules modifiés.');
+          }
+          const changed = new Set(course.modules.map((module) => module?.moduleId));
+          result = {
+            ...result,
+            course: { ...course, modules: [...course.modules, ...previous.data.modules.filter((module) => !changed.has(module.moduleId))] },
+          };
+        }
         const parsed = runResultSchema.safeParse(result);
         if (!parsed.success) {
           return runs.fail(id, 'CONTRACT_VIOLATION', 'Résultat non conforme au contrat : ' + parsed.error.issues.map((i) => `${i.path.join('.') || 'résultat'} ${i.message}`).join('; '));
@@ -398,7 +412,6 @@ export function createRepositories(db: Db) {
         }
         const { course, ...resultData } = parsed.data;
         if (r.step === 'generation') {
-          const input = JSON.parse(r.input);
           const plan = planContentSchema.safeParse(input.approvedPlan);
           if (!guided || !course || !plan.success) {
             return runs.fail(id, 'INVALID_COURSE', 'Le cours ou son plan validé est absent.');

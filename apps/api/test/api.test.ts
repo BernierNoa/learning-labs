@@ -358,6 +358,7 @@ describe('création du parcours', () => {
       recap: 'Divise le nombre d’issues favorables par le nombre total d’issues équiprobables.',
     }] };
     let omitActivity = true;
+    let reviseTitle = false;
     const adapters = new AdapterRegistry([new ScriptedAdapter('claude_code', async (request, sink) => {
       if (request.step === 'analyse' && !request.context.answeredQuestions.length) {
         await sink.emit({ type: 'question.requested', payload: {
@@ -371,6 +372,12 @@ describe('création du parcours', () => {
       }
       if (request.step === 'generation') {
         expect(request.context.currentPlan).toEqual(plan);
+        if (reviseTitle) {
+          expect(request.context.previousCourse?.modules[0]?.moduleId).toBe('m1');
+          return { kind: 'completed', result: {
+            ...result, reusePreviousModules: true, course: { ...course, title: 'Probabilités en pratique', modules: [] },
+          } };
+        }
         return { kind: 'completed', result: {
           ...result, course: omitActivity ? { ...course, modules: [{ ...course.modules[0], activities: [] }] } : course,
         } };
@@ -413,6 +420,14 @@ describe('création du parcours', () => {
     expect(foreign.statusCode).toBe(404);
     const approval = await post('/creation/approve-site', { siteId: preview.site.id });
     expect(approval.json().approvedSiteId).toBe(preview.site.id);
+
+    reviseTitle = true;
+    expect((await post('/creation/site', { runId: preview.run.id, feedback: 'Ajuste le titre.' })).statusCode).toBe(200);
+    await work();
+    const revision = (await get('/creation')).json();
+    expect(revision).toMatchObject({ approvedSiteId: preview.site.id, site: { version: 2 } });
+    const revised = (await get(`/creation/site/${revision.site.id}`)).json();
+    expect(revised.course).toMatchObject({ title: 'Probabilités en pratique', modules: course.modules });
 
     repos.plans.save(project.id, plan, 'utilisateur', 1);
     expect((await get('/creation')).json()).toMatchObject({ planApproved: false, approvedSiteId: null });
