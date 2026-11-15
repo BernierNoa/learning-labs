@@ -29,14 +29,20 @@ export type Creation = {
   run: RunDto | null;
   profileVersion: string | null;
   profileApproved: boolean;
+  planVersion: number | null;
+  planApproved: boolean;
   summary: string | null;
 };
 
 export const api = {
   creation: (id: string) => request<Creation>('GET', `/projects/${id}/creation`),
   startCreation: (id: string) => request<void>('POST', `/projects/${id}/creation/analyse`),
-  approveProfile: (id: string, runId: string, profileVersion: string | null) =>
-    request<void>('POST', `/projects/${id}/creation/approve-profile`, { runId, profileVersion }),
+  approveProfile: (id: string, runId: string, profileVersion: string | null, useExistingPlan = false) =>
+    request<Creation>('POST', `/projects/${id}/creation/approve-profile`, { runId, profileVersion, useExistingPlan }),
+  reviseCreationPlan: (id: string, runId: string, feedback: string) =>
+    request<Creation>('POST', `/projects/${id}/creation/plan`, { runId, feedback }),
+  approveCreationPlan: (id: string, runId: string, planVersion: number) =>
+    request<Creation>('POST', `/projects/${id}/creation/approve-plan`, { runId, planVersion }),
   projects: (archived = false) => request<{ projects: ProjectDto[] }>('GET', `/projects${archived ? '?archived=true' : ''}`).then((r) => r.projects),
   project: (id: string) => request<{ project: ProjectDto }>('GET', `/projects/${id}`).then((r) => r.project),
   createProject: (name: string, description: string) => request<{ project: ProjectDto }>('POST', '/projects', { name, description }).then((r) => r.project),

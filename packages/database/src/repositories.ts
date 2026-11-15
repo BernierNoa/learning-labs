@@ -383,6 +383,17 @@ export function createRepositories(db: Db) {
         if (!parsed.success) {
           return runs.fail(id, 'CONTRACT_VIOLATION', 'Résultat non conforme au contrat : ' + parsed.error.issues.map((i) => `${i.path.join('.') || 'résultat'} ${i.message}`).join('; '));
         }
+        const guided = one(db, 'SELECT project_id FROM learning_creation WHERE run_id = ?', id);
+        if (guided && r.step === 'plan') {
+          const proposal = one(db, "SELECT payload FROM run_events WHERE run_id = ? AND type = 'plan.proposed' ORDER BY seq DESC LIMIT 1", id);
+          if (!proposal) return runs.fail(id, 'NO_PLAN', 'L’agent n’a fourni aucun plan pédagogique.');
+          const plan = planContentSchema.parse(JSON.parse(proposal.payload).plan);
+          const sources = new Set(documents.list(r.project_id).map((document) => document.id));
+          if (plan.modules.length === 0 || plan.modules.some((module) => module.sources.some((source) => !sources.has(source.documentId)))) {
+            return runs.fail(id, 'INVALID_PLAN', 'Le plan est vide ou fait référence à une source introuvable.');
+          }
+          plans.save(r.project_id, plan, 'agent');
+        }
         runs.transition(id, 'reussie', { result: parsed.data });
         events.append(id, 'run.succeeded', { summary: parsed.data.summary });
         const target = STEP_PROJECT_STATES[r.step as RunStep];
@@ -483,7 +494,7 @@ export function createRepositories(db: Db) {
         if (ev.type === 'question.requested') {
           const p = ev.payload;
           questions.create(r.project_id, runId, { id: p.questionId, kind: p.kind, prompt: p.prompt, options: p.options });
-        } else if (ev.type === 'plan.proposed') {
+        } else if (ev.type === 'plan.proposed' && !one(db, 'SELECT project_id FROM learning_creation WHERE run_id = ?', runId)) {
           plans.save(r.project_id, ev.payload.plan, 'agent');
         }
         return events.append(runId, ev.type, ev.payload);

@@ -10,7 +10,13 @@ import { PendingQuestions } from './LearnStep';
 const uid = () => Math.random().toString(36).slice(2, 10);
 const newModule = (): PlanModule => ({ id: `m-${uid()}`, title: '', objective: '', prerequisites: [], sources: [], activities: [] });
 
-export function PlanStep({ projectId, onChange, awaitingAnswer }: { projectId: string; onChange: () => void; awaitingAnswer: boolean }) {
+export function PlanStep({ projectId, onChange, awaitingAnswer, approve, approved = false }: {
+  projectId: string;
+  onChange: () => void;
+  awaitingAnswer: boolean;
+  approve?: (version: number) => Promise<unknown>;
+  approved?: boolean;
+}) {
   const navigate = useNavigate();
   const plan = useAsync(() => api.plan(projectId), [projectId]);
   const docs = useAsync(() => api.documents(projectId), [projectId]);
@@ -42,6 +48,25 @@ export function PlanStep({ projectId, onChange, awaitingAnswer }: { projectId: s
       setSavedModules(modules);
       setVersion(saved.version); setMsg({ kind: 'ok', text: `Plan enregistré (version ${saved.version}).` }); onChange();
     } catch (e) { setMsg({ kind: 'error', text: (e as Error).message }); } finally { setBusy(false); }
+  }
+
+  async function approvePlan() {
+    if (!approve) return;
+    setBusy(true);
+    setMsg(null);
+    try {
+      const saved = modules === savedModules ? null : await api.savePlan(projectId, { modules }, version);
+      if (saved) {
+        setSavedModules(modules);
+        setVersion(saved.version);
+      }
+      await approve(saved?.version ?? version);
+      onChange();
+    } catch (error) {
+      setMsg({ kind: 'error', text: (error as Error).message });
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function launchAgent() {
@@ -129,11 +154,14 @@ export function PlanStep({ projectId, onChange, awaitingAnswer }: { projectId: s
           setExpanded((ids) => [...ids, module.id]);
         }}>Ajouter un module</button>
         <button className="btn secondary" disabled={busy || launching || modules.length === 0} onClick={save}>{busy ? 'Enregistrement…' : 'Enregistrer le plan'}</button>
-        <button className="btn" disabled={busy || launching || awaitingAnswer} onClick={launchAgent}>
+        {approve ? <button className="btn" onClick={approvePlan}
+          disabled={busy || !modules.length || (approved && modules === savedModules)}>
+          {approved && modules === savedModules ? 'Plan validé' : 'Valider le plan'}
+        </button> : <button className="btn" disabled={busy || launching || awaitingAnswer} onClick={launchAgent}>
           {launching ? 'Lancement…' : 'Lancer l’IA sur le plan'}
-        </button>
+        </button>}
       </div>
-      <p className="muted small">L’IA lit tes documents et ton plan, puis peut proposer une nouvelle version.</p>
+      {!approve && <p className="muted small">L’IA lit tes documents et ton plan, puis peut proposer une nouvelle version.</p>}
     </section>
     {awaitingAnswer && <PendingQuestions projectId={projectId} onChange={onChange} />}
     </div>

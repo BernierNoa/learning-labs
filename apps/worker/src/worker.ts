@@ -1,7 +1,7 @@
 import { mkdir } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { ConnectorNotConfiguredError, type AdapterRegistry, type AgentContext, type AgentEventSink } from '@learning-labs/agent-adapters';
-import { CONNECTOR_NOT_CONFIGURED_MESSAGE, type PlatformConfig, type RunDto } from '@learning-labs/contracts';
+import { CONNECTOR_NOT_CONFIGURED_MESSAGE, type PlatformConfig, type ProfileDto, type RunDto } from '@learning-labs/contracts';
 import type { Repositories } from '@learning-labs/database';
 
 export type WorkerDeps = {
@@ -12,13 +12,17 @@ export type WorkerDeps = {
   log?: (msg: string) => void;
 };
 
-function buildContext(repos: Repositories, projectId: string): AgentContext {
+function buildContext(repos: Repositories, run: RunDto): AgentContext {
+  const { projectId } = run;
+  const input = repos.runs.getInput(run.id) as { approvedProfile?: ProfileDto; analysisSummary?: string; feedback?: string };
   const { id: _id, ...rest } = repos.db.prepare('SELECT id, name FROM projects WHERE id = ?').get(projectId) as { id: string; name: string };
-  const { projectId: _p, updatedAt: _u, ...profile } = repos.profiles.get(projectId);
+  const { projectId: _p, updatedAt: _u, ...profile } = input.approvedProfile ?? repos.profiles.get(projectId);
   return {
     projectId,
     projectName: rest.name,
     profile,
+    analysisSummary: input.analysisSummary,
+    feedback: input.feedback,
     documents: repos.documents.list(projectId).map((d) => ({ id: d.id, originalName: d.originalName, type: d.type, sha256: d.sha256 })),
     answeredQuestions: repos.questions.list(projectId).filter((q) => q.status === 'repondue').map((q) => ({ id: q.id, prompt: q.prompt, answer: q.answer })),
     currentPlan: repos.plans.latest(projectId)?.content ?? null,
@@ -60,7 +64,7 @@ export async function processRun(deps: WorkerDeps, run: RunDto): Promise<void> {
       runId: run.id,
       step: run.step,
       workspaceDir: join(workspaceDir),
-      context: buildContext(repos, run.projectId),
+      context: buildContext(repos, run),
       documentFiles: repos.documents.list(run.projectId).flatMap((d) => {
         const rel = repos.documents.getStoragePath(run.projectId, d.id);
         return rel ? [{ id: d.id, originalName: d.originalName, sourcePath: resolve(config.dataDir, rel) }] : [];

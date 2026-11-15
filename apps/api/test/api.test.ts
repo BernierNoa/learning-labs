@@ -309,6 +309,24 @@ describe('création du parcours', () => {
     expect((await app.inject(`${base}/creation`)).json().summary).toBe('Objectif clarifié');
     const edited = repos.profiles.update(project.id, { objective: 'Appliquer les probabilités' });
     expect((await approve(profileVersion)).statusCode).toBe(409);
-    expect((await approve(edited.updatedAt)).json().profileApproved).toBe(true);
+    expect((await approve(edited.updatedAt)).json()).toMatchObject({ profileApproved: true, run: { step: 'plan', state: 'en_attente' } });
+    const planRun = repos.runs.claimNext('test')!;
+    expect(repos.runs.getInput(planRun.id)).toMatchObject({ approvedProfile: { objective: edited.objective }, analysisSummary: 'Objectif clarifié' });
+    const propose = () => repos.ingest.agentEvent(planRun.id, {
+      type: 'plan.proposed',
+      payload: { plan: { modules: [{ id: 'm1', title: 'Événements', objective: 'Calculer une probabilité', prerequisites: [], sources: [], activities: [] }] } },
+    });
+    const approvePlan = (planVersion: number) => app.inject({
+      method: 'POST', url: `${base}/creation/approve-plan`,
+      payload: { runId: planRun.id, planVersion },
+    });
+    propose();
+    expect(repos.plans.latest(project.id)).toBeUndefined();
+    expect((await approvePlan(1)).statusCode).toBe(409);
+    repos.runs.complete(planRun.id, { summary: 'Plan prêt', validation: { passed: true, checks: [{ name: 'Objectifs cohérents', passed: true }] } });
+    expect(repos.plans.latest(project.id)?.version).toBe(1);
+    expect((await approvePlan(2)).statusCode).toBe(409);
+    expect((await approvePlan(1)).json().planApproved).toBe(true);
+
   });
 });

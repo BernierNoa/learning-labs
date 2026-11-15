@@ -8,6 +8,8 @@ export type AgentContext = {
   documents: { id: string; originalName: string; type: string; sha256: string }[];
   answeredQuestions: Pick<QuestionDto, 'id' | 'prompt' | 'answer'>[];
   currentPlan: PlanContent | null;
+  analysisSummary?: string;
+  feedback?: string;
 };
 
 export type GuideRef = { version: string | null; digest: string | null };
