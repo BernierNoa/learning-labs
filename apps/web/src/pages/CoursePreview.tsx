@@ -8,6 +8,7 @@ import { CourseLessonReader, LessonText } from './CourseLessonReader';
 
 type Activity = Course['modules'][number]['activities'][number];
 type Exercise = Extract<Activity, { kind: 'quiz' | 'pratique' }>;
+type CourseStage = 'lessons' | 'activities' | 'recap';
 type QuizSeries = Extract<Activity, { kind: 'quiz_series' }>;
 
 export function CoursePreview({ projectId, siteId, standalone = false }: { projectId: string; siteId: string; standalone?: boolean }) {
@@ -15,6 +16,7 @@ export function CoursePreview({ projectId, siteId, standalone = false }: { proje
   const { pathname } = useLocation();
   const { data, error } = useAsync(() => api.creationSite(projectId, siteId), [projectId, siteId]);
   const [selected, setSelected] = useState<string>();
+  const [position, setPosition] = useState<{ moduleId: string; stage: CourseStage; activity: number }>();
   const [visited, setVisited] = useState<string[]>([]);
   const titleId = useId();
   const moduleId = useId();
@@ -34,6 +36,22 @@ export function CoursePreview({ projectId, siteId, standalone = false }: { proje
   const SectionTitle = standalone ? 'h2' : 'h5';
   const ModuleTitle = standalone ? 'h1' : 'h4';
   const content = course.modules.find((item) => item.moduleId === module.id)!;
+  const active = position?.moduleId === module.id ? position : { stage: 'lessons', activity: 0 };
+  const stages: { id: CourseStage; label: string }[] = [
+    { id: 'lessons', label: 'Leçons' },
+    ...(module.activities.length ? [{ id: 'activities' as const, label: 'Activités' }] : []),
+    { id: 'recap', label: 'À retenir' },
+  ];
+
+  function goTo(stage: CourseStage, activity = active.activity) {
+    setPosition({ moduleId: module.id, stage, activity });
+    requestAnimationFrame(() => {
+      const target = document.getElementById(`${moduleId}-${stage}`);
+      target?.focus({ preventScroll: true });
+      target?.scrollIntoView({ block: 'start' });
+    });
+  }
+
 
   function openModule(id: string) {
     if (standalone) setParams({ module: id });
@@ -86,32 +104,37 @@ export function CoursePreview({ projectId, siteId, standalone = false }: { proje
       <article key={module.id} className="stack">
         <ModuleTitle id={moduleId} tabIndex={-1}>{module.title}</ModuleTitle>
         {module.objective && <p className="course-objective"><LessonText text={module.objective} /></p>}
-        {standalone && <nav className="course-section-links" aria-label="Dans ce module">
-          <a href={`#${moduleId}-lecons`}>Leçons</a>
-          {module.activities.length > 0 && <a href={`#${moduleId}-activites`}>Activités</a>}
-          <a href={`#${moduleId}-memo`}>À retenir</a>
-        </nav>}
-        <div id={`${moduleId}-lecons`} className="course-sections">
-        {standalone ? <CourseLessonReader lessons={content.lessons}
-          nextSection={`${moduleId}-${module.activities.length ? 'activites' : 'memo'}`} /> :
-          content.lessons.map((lesson, index) => <section key={index} className="course-lesson">
-          <SectionTitle>{lesson.title}</SectionTitle>
-          {lesson.paragraphs.map((paragraph, paragraphIndex) => <p key={paragraphIndex}><LessonText text={paragraph} /></p>)}
-        </section>)}
+        <ol className="course-stages" aria-label="Étapes du module">
+          {stages.map((step) => <li key={step.id} aria-current={active.stage === step.id ? 'step' : undefined}>{step.label}</li>)}
+        </ol>
+        <div id={`${moduleId}-lessons`} className="course-sections" tabIndex={-1} hidden={active.stage !== 'lessons'}>
+          <CourseLessonReader lessons={content.lessons}
+            nextSection={() => goTo(module.activities.length ? 'activities' : 'recap', 0)} />
         </div>
-        <div id={`${moduleId}-activites`} className="course-sections">
-        {module.activities.map((planned) => {
+        <div id={`${moduleId}-activities`} className="course-sections" tabIndex={-1} hidden={active.stage !== 'activities'}>
+        {module.activities.length > 0 && <p className="muted">Activité {active.activity + 1} sur {module.activities.length}</p>}
+        {module.activities.map((planned, index) => {
           const activity = content.activities.find((item) => item.activityId === planned.id)!;
-          if (activity.kind === 'quiz_series') return <CourseQuizSeries key={activity.activityId} quiz={activity}
-            modules={plan.modules} openModule={openModule} />;
-          return activity.kind === 'lecture' ? <section key={activity.activityId} className="course-lesson">
-            <SectionTitle>{activity.title}</SectionTitle>
-            {activity.paragraphs.map((paragraph, index) => <p key={index}><LessonText text={paragraph} /></p>)}
-          </section> : <CourseExercise key={activity.activityId} exercise={activity} />;
+          return <div key={activity.activityId} hidden={active.activity !== index}>
+            {activity.kind === 'quiz_series' ? <CourseQuizSeries quiz={activity} modules={plan.modules} openModule={openModule} /> :
+              activity.kind === 'lecture' ? <section className="course-lesson">
+                <SectionTitle>{activity.title}</SectionTitle>
+                {activity.paragraphs.map((paragraph, index) => <p key={index}><LessonText text={paragraph} /></p>)}
+              </section> : <CourseExercise exercise={activity} />}
+          </div>;
         })}
+        {module.activities.length > 0 && <div className="lesson-controls">
+          <button className="btn secondary" onClick={() => active.activity > 0 ? goTo('activities', active.activity - 1) : goTo('lessons')}>← {active.activity > 0 ? 'Activité précédente' : 'Leçons'}</button>
+          <button className="btn" onClick={() => active.activity + 1 < module.activities.length ? goTo('activities', active.activity + 1) : goTo('recap')}>
+            {active.activity + 1 < module.activities.length ? 'Activité suivante →' : 'Voir le mémo →'}
+          </button>
+        </div>}
         </div>
-        <section id={`${moduleId}-memo`} className="course-lesson course-recap"><SectionTitle>À retenir</SectionTitle><p><LessonText text={content.recap} /></p></section>
-        {plan.modules.length > 1 && <div className="course-next">
+        <section id={`${moduleId}-recap`} tabIndex={-1} hidden={active.stage !== 'recap'} className="course-lesson course-recap">
+          <SectionTitle>À retenir</SectionTitle><p><LessonText text={content.recap} /></p>
+          <p><button className="btn secondary" onClick={() => goTo(module.activities.length ? 'activities' : 'lessons')}>← {module.activities.length ? 'Activités' : 'Leçons'}</button></p>
+        </section>
+        {active.stage === 'recap' && plan.modules.length > 1 && <div className="course-next">
           <span className="muted small">{new Set(standalone ? [...visited, module.id] : [...visited, module.id, plan.modules[0]!.id]).size} / {plan.modules.length} modules consultés</span>
           {plan.modules[plan.modules.indexOf(module) + 1] && <button className="btn secondary"
             onClick={() => openModule(plan.modules[plan.modules.indexOf(module) + 1]!.id)}>Module suivant</button>}
@@ -127,7 +150,19 @@ function CourseQuizSeries({ quiz, modules, openModule }: {
   openModule: (id: string) => void;
 }) {
   const [answers, setAnswers] = useState<Record<number, boolean>>({});
+  const [questionIndex, setQuestionIndex] = useState(0);
+  const quizTitleId = useId();
+  const finished = questionIndex === quiz.questions.length;
   const completed = Object.keys(answers).length;
+
+  function goToQuestion(index: number) {
+    setQuestionIndex(index);
+    requestAnimationFrame(() => {
+      const title = document.getElementById(quizTitleId);
+      title?.focus({ preventScroll: true });
+      title?.scrollIntoView({ block: 'start' });
+    });
+  }
   const correct = Object.values(answers).filter(Boolean).length;
   const review = new Set(quiz.questions.flatMap((question, index) =>
     answers[index] === false && question.reviewModuleId ? [question.reviewModuleId] : []));
@@ -141,12 +176,18 @@ function CourseQuizSeries({ quiz, modules, openModule }: {
   }
 
   return <section className="stack">
-    <h5>{quiz.title}</h5>
+    <h5 id={quizTitleId} tabIndex={-1}>{quiz.title}</h5>
     <p role="status">{completed} / {quiz.questions.length} questions corrigées</p>
-    {quiz.questions.map((question, index) => <CourseExercise key={index}
+    {quiz.questions.map((question, index) => <div key={index} hidden={index !== questionIndex}><CourseExercise
       exercise={{ ...question, kind: 'quiz', activityId: quiz.activityId, title: `Question ${index + 1}` }}
-      onCheck={(result) => record(index, result)} />)}
-    {completed === quiz.questions.length && <div className="course-answer">
+      onCheck={(result) => record(index, result)} /></div>)}
+    <div className="lesson-controls">
+      {questionIndex > 0 && <button className="btn secondary" onClick={() => goToQuestion(questionIndex - 1)}>← Question précédente</button>}
+      {!finished && <button className="btn" disabled={answers[questionIndex] === undefined} onClick={() => goToQuestion(questionIndex + 1)}>
+        {questionIndex + 1 === quiz.questions.length ? 'Voir le bilan →' : 'Question suivante →'}
+      </button>}
+    </div>
+    {finished && completed === quiz.questions.length && <div className="course-answer">
       <strong>Bilan · {correct} / {quiz.questions.length} bonnes réponses</strong>
       {review.size > 0 && <>
         <p>Modules à revoir</p>

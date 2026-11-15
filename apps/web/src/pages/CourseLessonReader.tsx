@@ -11,7 +11,7 @@ export function LessonText({ text }: { text: string }) {
     <code key={index}>{segment.startsWith('`') ? segment.slice(1, -1) : segment}</code>);
 }
 
-export function CourseLessonReader({ lessons, nextSection }: { lessons: Lesson[]; nextSection: string }) {
+export function CourseLessonReader({ lessons, nextSection }: { lessons: Lesson[]; nextSection: () => void }) {
   const [selected, setSelected] = useState(0);
   const id = useId();
   const lesson = lessons[selected]!;
@@ -51,7 +51,7 @@ export function CourseLessonReader({ lessons, nextSection }: { lessons: Lesson[]
       {selected > 0 && <button className="btn secondary" onClick={() => open(selected - 1)}>← Leçon précédente</button>}
       {selected + 1 < lessons.length
         ? <button className="btn" onClick={() => open(selected + 1)}>Leçon suivante →</button>
-        : <a className="btn" href={`#${nextSection}`}>Continuer →</a>}
+        : <button className="btn" onClick={nextSection}>Continuer →</button>}
     </div>
   </section>;
 }
