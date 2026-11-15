@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Link, NavLink, Navigate, Route, Routes, useNavigate, useParams } from 'react-router-dom';
+import { Link, NavLink, Navigate, Route, Routes, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { api } from '../api';
 import { useAsync } from '../hooks';
 import { PROJECT_STATE_LABELS, projectNextStep } from '../labels';
@@ -13,6 +13,7 @@ import { SiteStep } from './SiteStep';
 export function ProjectLayout() {
   const { id = '' } = useParams();
   const nav = useNavigate();
+  const profileOpen = useLocation().pathname.replace(/\/$/, '').endsWith('/apprentissage');
   const { data: project, error, loading, reload } = useAsync(() => api.project(id), [id]);
   const [editing, setEditing] = useState(false);
   const [name, setName] = useState('');
@@ -57,7 +58,9 @@ export function ProjectLayout() {
       {msg && <ErrorBox message={msg} />}
 
       <div className="creation-entry">
-        <Link className="btn" to="creation">Créer mon parcours avec l’IA</Link>
+        {profileOpen
+          ? <button className="btn" type="submit" form="learning-profile-form">Créer mon parcours avec l’IA</button>
+          : <Link className="btn" to="creation">Créer mon parcours avec l’IA</Link>}
       </div>
 
       <div className="project-workspace">

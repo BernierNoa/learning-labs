@@ -1,5 +1,5 @@
 import type {
-  ConnectorStatusDto, DocumentDto, EventDto, HypothesisDto, PlanContent, PlanVersionDto, ProfileDto, ProfileInput,
+  ConnectorStatusDto, Course, DocumentDto, EventDto, HypothesisDto, PlanContent, PlanVersionDto, ProfileDto, ProfileInput,
   ProjectDto, QuestionDto, RunDto, SettingsDto,
 } from '@learning-labs/contracts';
 
@@ -31,10 +31,20 @@ export type Creation = {
   profileApproved: boolean;
   planVersion: number | null;
   planApproved: boolean;
+  site: { id: string; version: number } | null;
+  approvedSiteId: string | null;
   summary: string | null;
 };
 
+export type CourseVersion = { id: string; version: number; approved: boolean; course: Course; plan: PlanContent };
+
 export const api = {
+  creationSite: (id: string, siteId: string) =>
+    request<CourseVersion>('GET', `/projects/${id}/creation/site/${siteId}`),
+  reviseCreationSite: (id: string, runId: string, feedback: string) =>
+    request<Creation>('POST', `/projects/${id}/creation/site`, { runId, feedback }),
+  approveCreationSite: (id: string, siteId: string) =>
+    request<Creation>('POST', `/projects/${id}/creation/approve-site`, { siteId }),
   creation: (id: string) => request<Creation>('GET', `/projects/${id}/creation`),
   startCreation: (id: string) => request<void>('POST', `/projects/${id}/creation/analyse`),
   approveProfile: (id: string, runId: string, profileVersion: string | null, useExistingPlan = false) =>

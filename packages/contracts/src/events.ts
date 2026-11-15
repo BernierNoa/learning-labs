@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { courseSchema } from './course';
 import { questionOptionSchema, planContentSchema, QUESTION_KINDS } from './schemas';
 
 /** Événements structurés émis par un agent. */
@@ -80,5 +81,6 @@ export const runResultSchema = z.object({
     checks: z.array(z.object({ name: z.string().min(1).max(200), passed: z.boolean(), detail: z.string().max(2000).optional() })).min(1),
   }).refine((v) => v.checks.every((c) => c.passed), 'Tous les contrôles de validation doivent réussir'),
   artifacts: z.array(artifactReadySchema.shape.payload).default([]),
+  course: courseSchema.optional(),
 });
 export type RunResult = z.infer<typeof runResultSchema>;

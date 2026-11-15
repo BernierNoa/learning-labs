@@ -1,4 +1,4 @@
-import type { RunStep as _RunStep, AgentEvent, ConnectorStatusDto, ProfileInput, ProviderId, QuestionDto, RunStep, PlanContent } from '@learning-labs/contracts';
+import type { RunStep as _RunStep, AgentEvent, ConnectorStatusDto, Course, ProfileInput, ProviderId, QuestionDto, RunStep, PlanContent } from '@learning-labs/contracts';
 
 /** Contexte EXPLICITE fourni à l'agent : la conversation de l'agent n'est jamais la mémoire du projet. */
 export type AgentContext = {
@@ -10,6 +10,7 @@ export type AgentContext = {
   currentPlan: PlanContent | null;
   analysisSummary?: string;
   feedback?: string;
+  previousCourse?: Course;
 };
 
 export type GuideRef = { version: string | null; digest: string | null };

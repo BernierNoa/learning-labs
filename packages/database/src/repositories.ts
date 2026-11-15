@@ -179,8 +179,10 @@ export function createRepositories(db: Db) {
       return { ...DEFAULT_PROFILE, ...JSON.parse(r.data), projectId, updatedAt: r.updated_at };
     },
     update(projectId: string, patch: Partial<ProfileInput>): ProfileDto {
-      const { projectId: _p, updatedAt: _u, ...current } = profiles.get(projectId);
+      const previous = profiles.get(projectId);
+      const { projectId: _p, updatedAt: _u, ...current } = previous;
       const merged = { ...current, ...patch };
+      if (JSON.stringify(current) === JSON.stringify(merged)) return previous;
       run(db, `INSERT INTO learning_profiles (project_id, data, updated_at) VALUES (?,?,?)
         ON CONFLICT(project_id) DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at`, projectId, JSON.stringify(merged), now());
       projects.touch(projectId);
@@ -394,12 +396,36 @@ export function createRepositories(db: Db) {
           }
           plans.save(r.project_id, plan, 'agent');
         }
-        runs.transition(id, 'reussie', { result: parsed.data });
+        const { course, ...resultData } = parsed.data;
+        if (r.step === 'generation') {
+          const input = JSON.parse(r.input);
+          const plan = planContentSchema.safeParse(input.approvedPlan);
+          if (!guided || !course || !plan.success) {
+            return runs.fail(id, 'INVALID_COURSE', 'Le cours ou son plan validé est absent.');
+          }
+          const actual = new Map(course.modules.map((module) => [module.moduleId, module]));
+          const incomplete = plan.data.modules.find((module) => {
+            const generated = actual.get(module.id);
+            if (!generated) return true;
+            const expected = new Map(module.activities.map((activity) => [activity.id, activity.type]));
+            return generated.activities.length !== expected.size || generated.activities.some((activity) => {
+              const type = expected.get(activity.activityId);
+              return !type || (type === 'lecture' ? activity.kind !== 'lecture'
+                : type === 'quiz' ? activity.kind !== 'quiz' : activity.kind === 'lecture');
+            });
+          });
+          if (incomplete || actual.size !== plan.data.modules.length) {
+            return runs.fail(id, 'INVALID_COURSE', 'Le cours ne couvre pas les modules et activités du plan validé.');
+          }
+          siteVersions.create(r.project_id, id, { course, plan: plan.data }, null);
+        }
+        runs.transition(id, 'reussie', { result: resultData });
         events.append(id, 'run.succeeded', { summary: parsed.data.summary });
         const target = STEP_PROJECT_STATES[r.step as RunStep];
         const p = one(db, 'SELECT state FROM projects WHERE id = ?', r.project_id);
         // Une analyse sans question restante débouche directement sur le plan à valider.
-        const success = r.step === 'analyse' && questions.pendingCount(r.project_id) === 0 ? 'plan_a_valider' : target.success;
+        const success = r.step === 'generation' && guided ? 'apercu_pret'
+          : r.step === 'analyse' && questions.pendingCount(r.project_id) === 0 ? 'plan_a_valider' : target.success;
         if (p && p.state === target.working) projects.setState(r.project_id, success);
         return runDto(getRunRow(id)!);
       });
@@ -515,6 +541,10 @@ export function createRepositories(db: Db) {
         run(db, 'INSERT INTO site_versions (id, project_id, run_id, version, manifest, location, created_at) VALUES (?,?,?,?,?,?,?)', id, projectId, runId, v, JSON.stringify(manifest ?? {}), location, now());
         return siteVersions.get(id)!;
       });
+    },
+    forRun(runId: string) {
+      const row = one(db, 'SELECT id, version FROM site_versions WHERE run_id = ?', runId);
+      return row ? { id: row.id as string, version: row.version as number } : null;
     },
     get(id: string) {
       const r = one(db, 'SELECT * FROM site_versions WHERE id = ?', id);

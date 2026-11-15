@@ -1,9 +1,10 @@
 import { existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { loadPlatformConfig, ConfigError } from '@learning-labs/contracts';
+import { loadPlatformConfig, ConfigError, type PlanContent } from '@learning-labs/contracts';
 import { AdapterRegistry } from '@learning-labs/agent-adapters';
 import { ScriptedAdapter } from '@learning-labs/agent-adapters/testing';
+import { tick } from '../../worker/src/worker';
 import { makeApp, multipart, PROXY_SECRET } from './helpers';
 
 let current: Awaited<ReturnType<typeof makeApp>> | undefined;
@@ -314,7 +315,7 @@ describe('création du parcours', () => {
     expect(repos.runs.getInput(planRun.id)).toMatchObject({ approvedProfile: { objective: edited.objective }, analysisSummary: 'Objectif clarifié' });
     const propose = () => repos.ingest.agentEvent(planRun.id, {
       type: 'plan.proposed',
-      payload: { plan: { modules: [{ id: 'm1', title: 'Événements', objective: 'Calculer une probabilité', prerequisites: [], sources: [], activities: [] }] } },
+      payload: { plan: { modules: [{ id: 'm1', title: 'Événements', objective: 'Calculer une probabilité', prerequisites: [], sources: [], activities: [{ id: 'q1', type: 'quiz', title: 'Vérifier une probabilité' }] }] } },
     });
     const approvePlan = (planVersion: number) => app.inject({
       method: 'POST', url: `${base}/creation/approve-plan`,
@@ -326,7 +327,89 @@ describe('création du parcours', () => {
     repos.runs.complete(planRun.id, { summary: 'Plan prêt', validation: { passed: true, checks: [{ name: 'Objectifs cohérents', passed: true }] } });
     expect(repos.plans.latest(project.id)?.version).toBe(1);
     expect((await approvePlan(2)).statusCode).toBe(409);
-    expect((await approvePlan(1)).json().planApproved).toBe(true);
+    const approved = (await approvePlan(1)).json();
+    expect(approved).toMatchObject({ planApproved: true, run: { step: 'generation', state: 'en_attente' } });
+    const version = repos.plans.latest(project.id)!;
+    expect(repos.runs.getInput(approved.run.id)).toMatchObject({ approvedPlan: version.content });
+  });
+
+  it('enchaîne questions, plan, génération et validation privée via l’API et le worker', async () => {
+    const result = { summary: 'Étape terminée', validation: { passed: true, checks: [{ name: 'Contenu relu', passed: true }] } };
+    const plan: PlanContent = { modules: [{
+      id: 'm1', title: 'Probabilités', objective: 'Calculer une probabilité simple',
+      prerequisites: [], sources: [],
+      activities: [{ id: 'quiz-1', type: 'quiz', title: 'Pile ou face', description: '' }],
+    }] };
+    const course = { title: 'Les probabilités', introduction: 'Calcule tes premières probabilités.', modules: [{
+      moduleId: 'm1',
+      lessons: [{ title: 'Deux issues équiprobables', paragraphs: ['Une pièce équilibrée donne pile une fois sur deux en moyenne.'] }],
+      activities: [{
+        kind: 'quiz', activityId: 'quiz-1', title: 'Pile ou face', prompt: 'Quelle est la probabilité de pile ?',
+        hints: ['Compte les issues possibles.'], choices: ['1/2', '1/3'], correctIndex: 0,
+        explanation: 'Une seule des deux issues équiprobables est favorable.',
+      }],
+      recap: 'Divise le nombre d’issues favorables par le nombre total d’issues équiprobables.',
+    }] };
+    let omitActivity = true;
+    const adapters = new AdapterRegistry([new ScriptedAdapter('claude_code', async (request, sink) => {
+      if (request.step === 'analyse' && !request.context.answeredQuestions.length) {
+        await sink.emit({ type: 'question.requested', payload: {
+          questionId: 'goal', kind: 'texte_libre', prompt: 'Quel est ton objectif ?', options: [],
+        } });
+        return { kind: 'awaiting_user' };
+      }
+      if (request.step === 'plan') {
+        expect(request.context.answeredQuestions[0]?.answer).toBe('Réviser pour un partiel');
+        await sink.emit({ type: 'plan.proposed', payload: { plan, rationale: '' } });
+      }
+      if (request.step === 'generation') {
+        expect(request.context.currentPlan).toEqual(plan);
+        return { kind: 'completed', result: {
+          ...result, course: omitActivity ? { ...course, modules: [{ ...course.modules[0], activities: [] }] } : course,
+        } };
+      }
+      return { kind: 'completed', result };
+    })]);
+    const { app, repos, config } = await setup({ AGENT_PROVIDER: 'claude_code', AUTH_MODE: 'proxy', PROXY_SHARED_SECRET: PROXY_SECRET }, adapters);
+    const headers = { 'x-proxy-secret': PROXY_SECRET, 'x-forwarded-email': 'owner@test.io' };
+    const project = await createProject(app, headers);
+    const base = `/api/projects/${project.id}`;
+    const post = (path: string, payload?: object) => app.inject({ method: 'POST', url: base + path, headers, payload });
+    const get = (path: string) => app.inject({ url: base + path, headers });
+    const work = () => tick({ repos, config, adapters, workerId: 'guided-worker' });
+
+    await post('/creation/analyse');
+    await work();
+    const analysis = (await get('/creation')).json();
+    expect(analysis.run.state).toBe('attente_utilisateur');
+    expect((await post('/creation/approve-profile', { runId: analysis.run.id, profileVersion: null })).statusCode).toBe(409);
+    const answer = await app.inject({ method: 'PUT', url: base + '/questions/goal/answer', headers, payload: { answer: 'Réviser pour un partiel' } });
+    expect(answer.json().resumedRunId).toBe(analysis.run.id);
+    await work();
+    expect((await get('/creation')).json().run.state).toBe('reussie');
+    await post('/creation/approve-profile', { runId: analysis.run.id, profileVersion: null });
+    await work();
+    const reviewedPlan = (await get('/creation')).json();
+    expect(reviewedPlan).toMatchObject({ planApproved: false, planVersion: 1, run: { step: 'plan', state: 'reussie' } });
+    await post('/creation/approve-plan', { runId: reviewedPlan.run.id, planVersion: 1 });
+    await work();
+    const failed = (await get('/creation')).json();
+    expect(failed).toMatchObject({ site: null, run: { state: 'echouee', error: expect.stringContaining('INVALID_COURSE') } });
+    omitActivity = false;
+    await post('/creation/site', { runId: failed.run.id });
+    await work();
+    const preview = (await get('/creation')).json();
+    expect(preview).toMatchObject({ run: { state: 'reussie' }, approvedSiteId: null, site: { version: 1 } });
+    const sitePath = `/creation/site/${preview.site.id}`;
+    expect((await get(sitePath)).json().course.modules[0].activities[0]).toMatchObject(course.modules[0]?.activities[0] ?? {});
+    const foreign = await app.inject({ url: base + sitePath, headers: { ...headers, 'x-forwarded-email': 'other@test.io' } });
+    expect(foreign.statusCode).toBe(404);
+    const approval = await post('/creation/approve-site', { siteId: preview.site.id });
+    expect(approval.json().approvedSiteId).toBe(preview.site.id);
+
+    repos.plans.save(project.id, plan, 'utilisateur', 1);
+    expect((await get('/creation')).json()).toMatchObject({ planApproved: false, approvedSiteId: null });
+    expect((await get(sitePath)).statusCode).toBe(404);
 
   });
 });

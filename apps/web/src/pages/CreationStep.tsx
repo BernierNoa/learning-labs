@@ -5,6 +5,7 @@ import { useAsync } from '../hooks';
 import { ErrorBox, Field, Loading } from '../ui';
 import { PendingQuestions } from './LearnStep';
 import { PlanStep } from './PlanStep';
+import { CoursePreview } from './CoursePreview';
 
 export function CreationStep({ projectId, onChange }: { projectId: string; onChange: () => void }) {
   const { data, error, loading, reload, set } = useAsync(() => api.creation(projectId), [projectId]);
@@ -36,14 +37,16 @@ export function CreationStep({ projectId, onChange }: { projectId: string; onCha
   if (!data) return <ErrorBox message={error ?? 'Parcours inaccessible'} />;
 
   const needsAnalysis = !data.profileApproved;
+  const creatingSite = data.planApproved;
+  const editingPlan = !needsAnalysis && !creatingSite;
   const retry = run?.state === 'echouee' || run?.state === 'annulee';
 
   return <section className="stack">
     <h2>Créer mon parcours avec l’IA</h2>
     <ol className="steps" aria-label="Étapes de création">
       <li aria-current={needsAnalysis ? 'step' : undefined}>Profil d’apprentissage{data.profileApproved && ' ✓'}</li>
-      <li aria-current={!needsAnalysis ? 'step' : undefined}>Plan pédagogique{data.planApproved && ' ✓'}</li>
-      <li>Site d’apprentissage</li>
+      <li aria-current={editingPlan ? 'step' : undefined}>Plan pédagogique{data.planApproved && ' ✓'}</li>
+      <li aria-current={creatingSite ? 'step' : undefined}>Site d’apprentissage{data.site?.id && data.site.id === data.approvedSiteId && ' ✓'}</li>
     </ol>
     {(message || error) && <ErrorBox message={message ?? error ?? ''} />}
     {run?.error && <ErrorBox message={run.error} />}
@@ -54,7 +57,7 @@ export function CreationStep({ projectId, onChange }: { projectId: string; onCha
       </button></div>
     </> : null}
     {run?.state === 'en_attente' && <p role="status">Tâche dans la file d’attente…</p>}
-    {run?.state === 'active' && <p role="status">{run.step === 'analyse' ? 'L’IA analyse ton profil…' : 'L’IA prépare ton plan pédagogique…'}</p>}
+    {run?.state === 'active' && <p role="status">{run.step === 'analyse' ? 'L’IA analyse ton profil…' : run.step === 'generation' ? 'L’IA construit ton site d’apprentissage…' : 'L’IA prépare ton plan pédagogique…'}</p>}
     {run?.state === 'attente_utilisateur' && <PendingQuestions projectId={projectId} runId={run.id} onChange={reload} />}
     {running && run && <div><button className="btn secondary" disabled={busy} onClick={() => act(() => api.cancelRun(projectId, run.id))}>Annuler la tâche</button></div>}
     {needsAnalysis && run?.step === 'analyse' && run.state === 'reussie' && <>
@@ -71,8 +74,8 @@ export function CreationStep({ projectId, onChange }: { projectId: string; onCha
         </button>}
       </div>
     </>}
-    {!needsAnalysis && run && !running && <>
-      {run.state === 'reussie' && <PlanStep projectId={projectId} onChange={() => { reload(); onChange(); }} awaitingAnswer={false}
+    {editingPlan && run && !running && <>
+      {(run.state === 'reussie' || run.step === 'generation') && <PlanStep projectId={projectId} onChange={() => { reload(); onChange(); }} awaitingAnswer={false}
         approved={data.planApproved} approve={async (version) => set(await api.approveCreationPlan(projectId, run.id, version))} />}
       <form className="stack" onSubmit={(event) => {
         event.preventDefault();
@@ -83,6 +86,29 @@ export function CreationStep({ projectId, onChange }: { projectId: string; onCha
         </Field>
         <div><button className="btn secondary" disabled={busy || (!retry && !feedback.trim())}>
           {retry ? 'Relancer la création du plan' : 'Demander une révision du plan'}
+        </button></div>
+      </form>
+    </>}
+    {creatingSite && run && !running && <>
+      {data.site && <>
+        <CoursePreview key={data.site.id} projectId={projectId} siteId={data.site.id} />
+        <div className="plan-actions">
+          {data.approvedSiteId === data.site.id ? <>
+            <p role="status">Cette version est validée.</p>
+            <Link className="btn" to="../site">Ouvrir le site d’apprentissage</Link>
+          </> : <button className="btn" disabled={busy}
+            onClick={() => act(() => api.approveCreationSite(projectId, data.site!.id))}>Valider cette version</button>}
+        </div>
+      </>}
+      <form className="stack" onSubmit={(event) => {
+        event.preventDefault();
+        void act(() => api.reviseCreationSite(projectId, run.id, feedback));
+      }}>
+        <Field id="site-feedback" label={retry ? 'Précisions pour la relance (facultatif)' : 'Que veux-tu ajuster dans le site ?'}>
+          <textarea id="site-feedback" value={feedback} onChange={(event) => setFeedback(event.target.value)} maxLength={5000} />
+        </Field>
+        <div><button className="btn secondary" disabled={busy || (!retry && !feedback.trim())}>
+          {retry ? 'Relancer la génération du site' : 'Demander une retouche'}
         </button></div>
       </form>
     </>}

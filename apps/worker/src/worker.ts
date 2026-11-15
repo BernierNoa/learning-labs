@@ -1,7 +1,7 @@
 import { mkdir } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { ConnectorNotConfiguredError, type AdapterRegistry, type AgentContext, type AgentEventSink } from '@learning-labs/agent-adapters';
-import { CONNECTOR_NOT_CONFIGURED_MESSAGE, type PlatformConfig, type ProfileDto, type RunDto } from '@learning-labs/contracts';
+import { CONNECTOR_NOT_CONFIGURED_MESSAGE, type Course, type PlanContent, type PlatformConfig, type ProfileDto, type RunDto } from '@learning-labs/contracts';
 import type { Repositories } from '@learning-labs/database';
 
 export type WorkerDeps = {
@@ -14,7 +14,7 @@ export type WorkerDeps = {
 
 function buildContext(repos: Repositories, run: RunDto): AgentContext {
   const { projectId } = run;
-  const input = repos.runs.getInput(run.id) as { approvedProfile?: ProfileDto; analysisSummary?: string; feedback?: string };
+  const input = repos.runs.getInput(run.id) as { approvedProfile?: ProfileDto; approvedPlan?: PlanContent; analysisSummary?: string; feedback?: string; previousCourse?: Course };
   const { id: _id, ...rest } = repos.db.prepare('SELECT id, name FROM projects WHERE id = ?').get(projectId) as { id: string; name: string };
   const { projectId: _p, updatedAt: _u, ...profile } = input.approvedProfile ?? repos.profiles.get(projectId);
   return {
@@ -23,9 +23,10 @@ function buildContext(repos: Repositories, run: RunDto): AgentContext {
     profile,
     analysisSummary: input.analysisSummary,
     feedback: input.feedback,
+    previousCourse: input.previousCourse,
     documents: repos.documents.list(projectId).map((d) => ({ id: d.id, originalName: d.originalName, type: d.type, sha256: d.sha256 })),
     answeredQuestions: repos.questions.list(projectId).filter((q) => q.status === 'repondue').map((q) => ({ id: q.id, prompt: q.prompt, answer: q.answer })),
-    currentPlan: repos.plans.latest(projectId)?.content ?? null,
+    currentPlan: input.approvedPlan ?? repos.plans.latest(projectId)?.content ?? null,
   };
 }
 

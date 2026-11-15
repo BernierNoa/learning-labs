@@ -12,6 +12,7 @@ export function writableProject(ctx: Ctx, userId: string, projectId: string) {
 
 export async function requestRun(ctx: Ctx, userId: string, projectId: string, input: RunCreateInput) {
   const p = writableProject(ctx, userId, projectId);
+  if (input.step === 'generation') throw new ApiError(409, 'INVALID_STATE', 'Valide le plan dans le parcours IA pour générer le site.');
   const prepared = await prepareRun(ctx, input);
   return ctx.repos.runs.enqueue({ projectId: p.id, step: input.step, ...prepared });
 }

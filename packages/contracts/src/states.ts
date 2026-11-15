@@ -35,7 +35,7 @@ export const PROJECT_TRANSITIONS: Record<ProjectState, readonly ProjectState[]> 
   prototype: ['plan_a_valider', 'generation', 'erreur', 'archive'],
   generation: ['verification', 'apercu_pret', 'erreur', 'archive'],
   verification: ['apercu_pret', 'generation', 'erreur', 'archive'],
-  apercu_pret: ['publie', 'generation', 'plan_a_valider', 'archive'],
+  apercu_pret: ['publie', 'generation', 'plan_a_valider', 'analyse', 'archive'],
   publie: ['generation', 'apercu_pret', 'archive'],
   erreur: ['brouillon', 'analyse', 'plan_a_valider', 'prototype', 'generation', 'verification', 'archive'],
   // Le désarchivage est une opération dédiée (retour à l'état d'origine).

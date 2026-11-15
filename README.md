@@ -1,7 +1,7 @@
 # Learning Labs
 
 Plateforme qui transforme des cours et des documents en sites d'apprentissage personnalisés.
-Cette première étape fournit le **socle** : API, base de données, file de tâches, interface de gestion et contrats des connecteurs d'agents. **Aucune génération pédagogique n'est réalisée** : les connecteurs Codex et Claude Code sont déclarés « Connecteur non configuré ».
+Learning Labs transforme un profil d’apprentissage et des documents en parcours interactif. Claude Code réalise l’analyse, propose le plan pédagogique et génère une première version du site. Chaque étape demande une validation dans le projet.
 
 ## Stack
 
@@ -79,7 +79,7 @@ Voir `.env.example` (aucun secret). Principales :
 | `AGENT_SKILL_NAME`, `AGENT_SKILL_SOURCE` | `build-learning-sites`, `https://github.com/BernierNoa/learning-site-skills` | skill à vérifier / télécharger par l'agent au lancement |
 | `PEDAGOGY_GUIDE_PATH`, `PEDAGOGY_GUIDE_VERSION` | — | guide pédagogique futur (seule l'empreinte/version est enregistrée) |
 
-## Activer Claude Code (étapes « analyse » et « plan »)
+## Activer Claude Code pour la création du parcours
 
 Le connecteur lance `claude -p` en mode non interactif, sous un utilisateur **non-root**, dans un espace de travail isolé par exécution. L'agent écrit `events.jsonl` (questions, plan proposé…) et `result.json` ; la plateforme valide tout avec les schémas partagés. Outils autorisés : Read, Write, Edit, Glob, Grep, Skill (pas de shell).
 
@@ -94,7 +94,7 @@ WORKSPACES_DIR=/var/lib/learning-labs/workspaces
 # 3. lancer le worker en root (il abaisse les privilèges pour l'agent) ou en tant que learning-labs.
 ```
 
-Skill : avant chaque tâche, le worker vérifie `~/.claude/skills/build-learning-sites/` de l'utilisateur de l'agent ; s'il manque, il le télécharge depuis `AGENT_SKILL_SOURCE` (clone git avec les identifiants GitHub **du worker**, jamais ceux de l'agent, le dépôt pouvant être privé). Les autres étapes (prototype, génération, vérification, retouche) sont refusées avec `409 STEP_NOT_SUPPORTED`. Tant que Claude Code n'est pas connecté, les Réglages affichent la raison exacte.
+Skill : avant chaque tâche, le worker vérifie `~/.claude/skills/build-learning-sites/` de l'utilisateur de l'agent ; s'il manque, il le télécharge depuis `AGENT_SKILL_SOURCE` (clone git avec les identifiants GitHub **du worker**, jamais ceux de l'agent, le dépôt pouvant être privé). Le parcours prend en charge l’analyse, le plan et la génération. Une retouche du site produit une nouvelle version à examiner. Tant que Claude Code n'est pas connecté, les Réglages affichent la raison exacte.
 
 ## Serveur MCP (Claude distant)
 
@@ -116,13 +116,15 @@ Usage actuel : **une seule personne**. En développement (`AUTH_MODE=dev`), tu e
 - Reprise : quand toutes les questions d'une tâche sont répondues, elle repart dans la file et le worker appelle `adapter.resume` avec les réponses.
 - Interface : événements en direct (SSE), annulation de tâche, désarchivage.
 - Réglages et état des connecteurs (jamais de secret ni de chemin serveur exposé).
-- Refus explicite `409 Connecteur non configuré` pour toute fonction nécessitant l'agent.
+- Depuis le projet, **Créer mon parcours avec l’IA** lance le suivi des trois étapes. Valider le profil déclenche le plan. Valider le plan déclenche la génération d’un aperçu interactif privé.
+- Le site validé est disponible dans **Aperçu du site**. Les exercices à choix donnent un retour et un corrigé. Les exercices ouverts proposent des critères d’auto-évaluation. Les retouches créent une nouvelle version à valider.
+- Refus explicite `409 Connecteur non configuré` pour toute fonction nécessitant l'agent quand aucun connecteur n’est disponible.
 
 ## À implémenter
 
-- Connexion de Claude Code pour l'utilisateur de l'agent (`claude login`, manuel) puis essai réel ; adaptateur Codex ; étapes prototype / génération / vérification / retouche.
+- Adaptateur Codex et étapes autonomes de prototypage et de vérification.
 - Extraction du contenu des documents (états d'analyse).
-- Espaces de travail isolés, exécution sans root, génération et aperçu du site, publication, origine distincte pour les aperçus.
+- Publication publique.
 - Progression d'apprentissage côté site publié (tables et dépôt prêts, pas d'API).
 - Authentification multi-utilisateur réelle.
 

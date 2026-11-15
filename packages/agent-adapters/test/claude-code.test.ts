@@ -90,7 +90,7 @@ describe('ClaudeCodeAdapter', () => {
 
   it('refuse explicitement une étape non prise en charge, sans lancer l\'agent', async () => {
     const t = setup({ FAKE_SCENARIO: 'complete' });
-    expect(await t.adapter.start({ ...t.req, step: 'generation' }, t.sink)).toMatchObject({ kind: 'failed', code: 'STEP_NOT_SUPPORTED' });
+    expect(await t.adapter.start({ ...t.req, step: 'verification' }, t.sink)).toMatchObject({ kind: 'failed', code: 'STEP_NOT_SUPPORTED' });
     expect(existsSync(join(t.workspaceDir, 'args.txt'))).toBe(false);
   });
 

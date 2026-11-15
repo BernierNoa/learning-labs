@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { DEFAULT_PROFILE, EXPLANATION_STYLES, type ProfileDto, type ProfileInput, type QuestionDto } from '@learning-labs/contracts';
 import { api } from '../api';
 import { useAsync, useDebouncedSave } from '../hooks';
@@ -26,12 +27,26 @@ function editable(dto: ProfileDto): ProfileInput {
 const SAVE_LABEL = { idle: '', saving: 'Enregistrement…', saved: 'Brouillon enregistré', error: 'Échec de l’enregistrement' } as const;
 
 function ProfileForm({ projectId, initial }: { projectId: string; initial: ProfileInput }) {
+  const navigate = useNavigate();
+  const [leaving, setLeaving] = useState(false);
   const [p, setP] = useState<ProfileInput>({ ...DEFAULT_PROFILE, ...initial });
   const [formError, setFormError] = useState<string | null>(null);
   const [interests, setInterests] = useState(p.analogyInterests.join(', '));
   const set = <K extends keyof ProfileInput>(k: K, v: ProfileInput[K]) => setP((x) => ({ ...x, [k]: v }));
-  const status = useDebouncedSave(p, true, (v) => api.saveProfile(projectId, v).then(() => setFormError(null)).catch((e: Error) => { setFormError(e.message); throw e; }));
+  const status = useDebouncedSave(p, !leaving, (v) => api.saveProfile(projectId, v).then(() => setFormError(null)).catch((e: Error) => { setFormError(e.message); throw e; }));
   const toggle = (s: (typeof EXPLANATION_STYLES)[number]) => set('explanationStyles', p.explanationStyles.includes(s) ? p.explanationStyles.filter((x) => x !== s) : [...p.explanationStyles, s]);
+
+  async function openCreation() {
+    if (leaving) return;
+    setLeaving(true);
+    try {
+      await api.saveProfile(projectId, p);
+      navigate('../creation');
+    } catch (error) {
+      setFormError((error as Error).message);
+      setLeaving(false);
+    }
+  }
 
   return (
     <section>
@@ -39,7 +54,7 @@ function ProfileForm({ projectId, initial }: { projectId: string; initial: Profi
         <h2>Profil d’apprentissage</h2>
         <span className="save-state" role="status">{SAVE_LABEL[status]}</span>
       </div>
-      <form className="stack profile-form" onSubmit={(e) => e.preventDefault()}>
+      <form id="learning-profile-form" className="stack profile-form" onSubmit={(e) => { e.preventDefault(); void openCreation(); }}>
         <Field id="objective" label="Objectif"><textarea id="objective" value={p.objective} onChange={(e) => set('objective', e.target.value)} /></Field>
         <div className="row">
           <Field id="level" label="Niveau actuel"><input id="level" type="text" value={p.declaredLevel} onChange={(e) => set('declaredLevel', e.target.value)} /></Field>

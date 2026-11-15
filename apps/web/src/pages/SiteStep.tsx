@@ -4,9 +4,11 @@ import type { EventDto, ProjectState } from '@learning-labs/contracts';
 import { api, API_BASE } from '../api';
 import { useAsync } from '../hooks';
 import { RUN_STATE_LABELS, STEP_LABELS } from '../labels';
+import { CoursePreview } from './CoursePreview';
 import { Empty, ErrorBox, Loading } from '../ui';
 
 export function SiteStep({ projectId, state, onChange }: { projectId: string; state: ProjectState; onChange: () => void }) {
+  const creation = useAsync(() => api.creation(projectId), [projectId]);
   const runs = useAsync(() => api.runs(projectId), [projectId]);
   const [msg, setMsg] = useState<string | null>(null);
   const [searchParams] = useSearchParams();
@@ -21,7 +23,7 @@ export function SiteStep({ projectId, state, onChange }: { projectId: string; st
   const open = runs.data?.some((r) => ['en_attente', 'active', 'attente_utilisateur'].includes(r.state));
   useEffect(() => {
     if (!open) return;
-    const t = setInterval(() => { runs.reload(); onChange(); }, 3000);
+    const t = setInterval(() => { runs.reload(); creation.reload(); onChange(); }, 3000);
     return () => clearInterval(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
@@ -40,12 +42,13 @@ export function SiteStep({ projectId, state, onChange }: { projectId: string; st
   return (
     <section>
       <div className="section-heading"><h2>Aperçu du site</h2></div>
-      <div className="site-empty">
-        <Empty title="Aucun aperçu disponible">
-          <p>{state === 'apercu_pret' || state === 'publie' ? 'La version du site est introuvable.' : 'La génération de sites est indisponible actuellement.'}</p>
-          <Link className="btn secondary" to="../plan">Ouvrir le plan</Link>
-        </Empty>
-      </div>
+      {creation.loading && !creation.data ? <Loading /> : creation.error ? <ErrorBox message={creation.error} /> :
+        creation.data?.approvedSiteId ? <CoursePreview key={creation.data.approvedSiteId} projectId={projectId} siteId={creation.data.approvedSiteId} /> :
+        <div className="site-empty">
+          <Empty title="Aucun site validé">
+            <Link className="btn secondary" to="../creation">{creation.data?.site ? 'Essayer et valider l’aperçu' : 'Ouvrir le parcours de création'}</Link>
+          </Empty>
+        </div>}
 
       <h3 id="activite">Activité du projet</h3>
       {state === 'questions_en_attente' && (
@@ -61,7 +64,7 @@ export function SiteStep({ projectId, state, onChange }: { projectId: string; st
             <span><strong>{STEP_LABELS[r.step]}</strong> · {r.provider}<br /><span className="muted small">{new Date(r.createdAt).toLocaleString('fr-FR')}{r.error ? ` · ${r.error}` : ''}</span></span>
             <span style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
               <span className={`badge ${r.state === 'echouee' ? 'err' : ''}`}>{RUN_STATE_LABELS[r.state]}</span>
-              {['en_attente', 'active', 'attente_utilisateur'].includes(r.state) && <button className="btn danger sm" onClick={() => api.cancelRun(projectId, r.id).then(() => { runs.reload(); onChange(); }).catch((e: Error) => setMsg(e.message))}>Annuler</button>}
+              {['en_attente', 'active', 'attente_utilisateur'].includes(r.state) && <button className="btn danger sm" onClick={() => api.cancelRun(projectId, r.id).then(() => { runs.reload(); creation.reload(); onChange(); }).catch((e: Error) => setMsg(e.message))}>Annuler</button>}
               <button className="btn secondary sm" aria-pressed={selected === r.id} onClick={() => setSelected(selected === r.id ? null : r.id)}>Événements</button>
             </span>
           </li>))}
