@@ -26,6 +26,8 @@ export type AgentStartRequest = {
   context: AgentContext;
   documentFiles: DocumentFile[];
   guide: GuideRef;
+  /** Génération : dossier de la version précédente du site, à reprendre pour une retouche. */
+  previousSiteDir?: string;
   signal: AbortSignal;
 };
 
@@ -73,6 +75,8 @@ export interface AgentAdapter {
    * sinon le lui faire télécharger (depuis `source`) avant de démarrer.
    */
   ensureSkill(req: SkillCheckRequest): Promise<SkillCheckResult>;
+  /** Dossier du skill installé pour cet agent (valideur et starter), si le connecteur en dispose. */
+  skillDir?(): Promise<string>;
   start(req: AgentStartRequest, sink: AgentEventSink): Promise<AgentOutcome>;
   resume(req: AgentResumeRequest, sink: AgentEventSink): Promise<AgentOutcome>;
   /** Demande d'arrêt de la session externe (en plus du signal d'annulation). */

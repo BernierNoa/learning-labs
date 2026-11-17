@@ -411,7 +411,20 @@ export function createRepositories(db: Db) {
           plans.save(r.project_id, plan, 'agent');
         }
         const { course, ...resultData } = parsed.data;
-        if (r.step === 'generation') {
+        if (r.step === 'generation' && parsed.data.site && !course) {
+          const site = parsed.data.site;
+          const plan = planContentSchema.safeParse(input.approvedPlan);
+          if (!guided || !plan.success || !site.location || !site.moduleIds) {
+            return runs.fail(id, 'INVALID_SITE', 'Le site n’a pas été contrôlé ou son plan validé est absent.');
+          }
+          const planned = plan.data.modules.map((module) => module.id);
+          const built = new Set(site.moduleIds);
+          const missing = planned.filter((moduleId) => !built.has(moduleId));
+          if (missing.length || built.size !== planned.length) {
+            return runs.fail(id, 'INVALID_SITE', `Les modules du site ne correspondent pas au plan validé${missing.length ? ` (absents : ${missing.join(', ')})` : ''}.`);
+          }
+          siteVersions.create(r.project_id, id, { kind: 'static', title: site.title ?? 'Parcours', moduleIds: site.moduleIds, plan: plan.data }, site.location);
+        } else if (r.step === 'generation') {
           const plan = planContentSchema.safeParse(input.approvedPlan);
           if (!guided || !course || !plan.success) {
             return runs.fail(id, 'INVALID_COURSE', 'Le cours ou son plan validé est absent.');

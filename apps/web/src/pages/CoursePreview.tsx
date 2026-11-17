@@ -1,7 +1,7 @@
 import { useEffect, useId, useState } from 'react';
 import { Link, useLocation, useSearchParams } from 'react-router-dom';
 import type { Course } from '@learning-labs/contracts';
-import { api } from '../api';
+import { api, API_BASE } from '../api';
 import { useAsync } from '../hooks';
 import { ErrorBox, Loading } from '../ui';
 import { CourseLessonReader, LessonText } from './CourseLessonReader';
@@ -22,13 +22,20 @@ export function CoursePreview({ projectId, siteId, standalone = false }: { proje
   const moduleId = useId();
 
   const requested = standalone ? params.get('module') : selected;
-  const overview = standalone && !data?.plan.modules.some((item) => item.id === requested);
+  const overview = standalone && data?.kind !== 'static' && !(data && 'plan' in data && data.plan.modules.some((item) => item.id === requested));
   useEffect(() => {
     if (overview) window.scrollTo(0, 0);
   }, [overview, data]);
 
   if (error) return <ErrorBox message={error} />;
   if (!data) return <Loading />;
+  if (data.kind === 'static') {
+    const src = `${API_BASE}/projects/${projectId}/creation/site/${siteId}/files/`;
+    return <section className={`static-site${standalone ? ' static-site--full' : ''}`} aria-label={data.title}>
+      {!standalone && <p className="muted small">Version {data.version} · <a href={src} target="_blank" rel="noopener">Ouvrir dans un onglet</a></p>}
+      <iframe className="site-frame" title={data.title} src={src} />
+    </section>;
+  }
   const { course, plan, version } = data;
   const current = plan.modules.find((item) => item.id === requested);
   const module = current ?? plan.modules[0]!;

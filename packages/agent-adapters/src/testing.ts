@@ -11,6 +11,9 @@ export class ScriptedAdapter implements AgentAdapter {
     private script: (req: AgentStartRequest, sink: AgentEventSink) => Promise<AgentOutcome>,
   ) {}
   async checkAvailability() { return { id: this.id, label: this.label, available: true, reason: null }; }
+  /** Dossier du skill utilisé pour contrôler un site généré (tests). */
+  skillDirPath: string | null = null;
+  async skillDir() { if (!this.skillDirPath) throw new Error('skillDirPath non défini'); return this.skillDirPath; }
   skillChecks: string[] = [];
   skillPresent = true;
   async ensureSkill(req: SkillCheckRequest) {

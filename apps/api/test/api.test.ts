@@ -1,4 +1,4 @@
-import { existsSync, readdirSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, writeFileSync, mkdirSync, cpSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { loadPlatformConfig, ConfigError, type PlanContent } from '@learning-labs/contracts';
@@ -433,5 +433,78 @@ describe('création du parcours', () => {
     expect((await get('/creation')).json()).toMatchObject({ planApproved: false, approvedSiteId: null });
     expect((await get(sitePath)).statusCode).toBe(404);
 
+  });
+});
+
+const SKILL_DIR = process.env.SKILL_DIR ?? '/home/learning-labs/.claude/skills/build-learning-sites';
+
+describe.skipIf(!existsSync(join(SKILL_DIR, 'assets', 'starter')))('site statique généré par le skill', () => {
+  it('contrôle, stocke et sert le site avec une politique stricte ; refuse un site non conforme', async () => {
+    const starter = join(SKILL_DIR, 'assets', 'starter');
+    const sampleCourse = JSON.parse(readFileSync(join(starter, 'course.json'), 'utf8'));
+    const ids: string[] = sampleCourse.modules.map((m: { id: string }) => m.id);
+    const plan: PlanContent = { modules: sampleCourse.modules.map((m: { id: string; title: string; objective: string }) => ({
+      id: m.id, title: m.title, objective: m.objective, prerequisites: [], sources: [], activities: [],
+    })) };
+    let mode: 'ok' | 'script' = 'ok';
+    const adapter = new ScriptedAdapter('claude_code', async (request, sink) => {
+      const done = { summary: 'ok', validation: { passed: true, checks: [{ name: 'relu', passed: true }] } };
+      if (request.step === 'plan') await sink.emit({ type: 'plan.proposed', payload: { plan, rationale: '' } });
+      if (request.step !== 'generation') return { kind: 'completed', result: done };
+      const dir = join(request.workspaceDir, 'site');
+      cpSync(starter, dir, { recursive: true });
+      writeFileSync(join(dir, 'course.json'), JSON.stringify({ ...sampleCourse, sampleCourse: false }));
+      if (mode === 'script') writeFileSync(join(dir, 'app.js'), 'eval("1")');
+      return { kind: 'completed', result: { ...done, site: { dir: 'site' } } };
+    });
+    adapter.skillDirPath = SKILL_DIR;
+    const adapters = new AdapterRegistry([adapter]);
+    const { app, repos, config, dataDir } = await setup({ AGENT_PROVIDER: 'claude_code', AUTH_MODE: 'proxy', PROXY_SHARED_SECRET: PROXY_SECRET }, adapters);
+    const headers = { 'x-proxy-secret': PROXY_SECRET, 'x-forwarded-email': 'owner@test.io' };
+    const project = await createProject(app, headers);
+    const base = `/api/projects/${project.id}`;
+    const post = (path: string, payload?: object) => app.inject({ method: 'POST', url: base + path, headers, payload });
+    const get = (path: string, h = headers) => app.inject({ url: base + path, headers: h });
+    const work = () => tick({ repos, config, adapters, workerId: 'site-worker' });
+
+    const first = (await post('/creation/analyse')).json();
+    await work();
+    await post('/creation/approve-profile', { runId: first.run.id, profileVersion: first.profileVersion });
+    await work();
+    const planned = (await get('/creation')).json();
+    expect((await post('/creation/approve-plan', { runId: planned.run.id, planVersion: 1 })).statusCode).toBe(200);
+
+    mode = 'script';
+    await work();
+    const refused = (await get('/creation')).json();
+    expect(refused).toMatchObject({ site: null, run: { state: 'echouee', error: expect.stringContaining('INVALID_SITE') } });
+    expect(refused.run.error).toContain('eval');
+    expect(existsSync(join(dataDir, 'sites'))).toBe(false);
+
+    mode = 'ok';
+    await post('/creation/site', { runId: refused.run.id });
+    await work();
+    const ready = (await get('/creation')).json();
+    expect(ready.run.state).toBe('reussie');
+    const siteId: string = ready.site.id;
+    const dto = (await get(`/creation/site/${siteId}`)).json();
+    expect(dto).toMatchObject({ kind: 'static', version: 1, modules: ids.map((id) => expect.objectContaining({ id })) });
+
+    const index = await get(`/creation/site/${siteId}/files/`);
+    expect(index.statusCode).toBe(200);
+    expect(index.headers['content-type']).toMatch(/text\/html/);
+    expect(String(index.headers['content-security-policy'])).toContain("default-src 'none'");
+    expect(index.headers['x-frame-options']).toBe('SAMEORIGIN');
+    expect((await get(`/creation/site/${siteId}/files/course.json`)).json().sampleCourse).toBe(false);
+    expect((await get(`/creation/site/${siteId}/files/app.js`)).headers['content-type']).toMatch(/javascript/);
+    for (const bad of ['../../../.env', '%2e%2e/%2e%2e/x', '.hidden', 'nope.js', 'modules/']) {
+      expect((await get(`/creation/site/${siteId}/files/${bad}`)).statusCode).toBe(404);
+    }
+    expect((await get(`/creation/site/${siteId}/files/`, { ...headers, 'x-forwarded-email': 'other@test.io' })).statusCode).toBe(404);
+
+    // Retouche : la version précédente du site sert de point de départ.
+    mode = 'ok';
+    await post('/creation/site', { runId: ready.run.id, feedback: 'Plus de code.' });
+    expect(repos.runs.getInput((await get('/creation')).json().run.id)).toMatchObject({ previousSiteLocation: expect.stringMatching(/^sites\//) });
   });
 });

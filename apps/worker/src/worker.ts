@@ -1,6 +1,6 @@
 import { mkdir } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
-import { ConnectorNotConfiguredError, type AdapterRegistry, type AgentContext, type AgentEventSink } from '@learning-labs/agent-adapters';
+import { ConnectorNotConfiguredError, publishSiteFiles, validateSite, type AdapterRegistry, type AgentContext, type AgentEventSink } from '@learning-labs/agent-adapters';
 import { CONNECTOR_NOT_CONFIGURED_MESSAGE, type Course, type PlanContent, type PlatformConfig, type ProfileDto, type RunDto } from '@learning-labs/contracts';
 import type { Repositories } from '@learning-labs/database';
 
@@ -28,6 +28,27 @@ function buildContext(repos: Repositories, run: RunDto): AgentContext {
     answeredQuestions: repos.questions.list(projectId).filter((q) => q.status === 'repondue').map((q) => ({ id: q.id, prompt: q.prompt, answer: q.answer })),
     currentPlan: input.approvedPlan ?? repos.plans.latest(projectId)?.content ?? null,
   };
+}
+
+/** Retouche : dossier de la version précédente du site, s'il s'agit d'un site statique. */
+function previousSiteDir(deps: WorkerDeps, run: RunDto): string | undefined {
+  const input = deps.repos.runs.getInput(run.id) as { previousSiteLocation?: string };
+  return run.step === 'generation' && input.previousSiteLocation ? resolve(deps.config.dataDir, input.previousSiteLocation) : undefined;
+}
+
+/** Génération d'un site : contrôle final du dossier de l'agent, puis copie dans DATA_DIR/sites/<tâche>. */
+async function ingestSite(deps: WorkerDeps, run: RunDto, workspaceDir: string, plan: AgentContext['currentPlan'], result: unknown): Promise<unknown> {
+  const site = (result as { site?: { dir?: string } } | null)?.site;
+  if (!site?.dir || !/^[A-Za-z0-9_-]{1,40}$/.test(site.dir)) return result; // ancien format : cours en JSON
+  const adapter = deps.adapters.get(run.provider);
+  const skillDir = await adapter?.skillDir?.();
+  if (!skillDir) { deps.repos.runs.fail(run.id, 'INVALID_SITE', 'Skill introuvable : le site ne peut pas être contrôlé.'); return null; }
+  const source = join(workspaceDir, site.dir);
+  const check = await validateSite(source, { skillDir, planModuleIds: (plan?.modules ?? []).map((m) => m.id) });
+  if (!check.ok || !check.summary) { deps.repos.runs.fail(run.id, 'INVALID_SITE', `Site refusé : ${check.errors.slice(0, 6).join(' | ').slice(0, 1500)}`); return null; }
+  const location = join('sites', run.id);
+  await publishSiteFiles(source, resolve(deps.config.dataDir, location));
+  return { ...(result as object), site: { dir: site.dir, location, title: check.summary.title, moduleIds: check.summary.moduleIds, fileCount: check.summary.fileCount } };
 }
 
 /** Exécute une tâche réservée jusqu'à son état final. */
@@ -71,6 +92,7 @@ export async function processRun(deps: WorkerDeps, run: RunDto): Promise<void> {
         return rel ? [{ id: d.id, originalName: d.originalName, sourcePath: resolve(config.dataDir, rel) }] : [];
       }),
       guide: { version: run.guideVersion, digest: run.guideDigest },
+      previousSiteDir: previousSiteDir(deps, run),
       signal: abort.signal,
     };
     // Reprise : contexte explicite (réponses de l'utilisateur), jamais la seule mémoire de l'agent.
@@ -83,7 +105,9 @@ export async function processRun(deps: WorkerDeps, run: RunDto): Promise<void> {
       await adapter.cancel(run.id, repos.runs.get(run.id)?.externalSessionId ?? null);
       repos.runs.finalizeCancel(run.id);
     } else if (outcome.kind === 'completed') {
-      repos.runs.complete(run.id, outcome.result); // conformité au contrat vérifiée ici
+      const result = run.step === 'generation' ? await ingestSite(deps, run, workspaceDir, startReq.context.currentPlan, outcome.result) : outcome.result;
+      if (result === null) return; // refus déjà enregistré
+      repos.runs.complete(run.id, result); // conformité au contrat vérifiée ici
     } else if (outcome.kind === 'awaiting_user') {
       repos.runs.setAwaitingUser(run.id);
     } else {

@@ -36,11 +36,13 @@ export type Creation = {
   summary: string | null;
 };
 
-export type CourseVersion = { id: string; version: number; approved: boolean; course: Course; plan: PlanContent };
+export type CourseVersion = { kind?: undefined; id: string; version: number; approved: boolean; course: Course; plan: PlanContent };
+export type StaticSiteVersion = { kind: 'static'; id: string; version: number; approved: boolean; title: string; modules: { id: string; title: string; objective?: string }[] };
+export type SiteVersion = CourseVersion | StaticSiteVersion;
 
 export const api = {
   creationSite: (id: string, siteId: string) =>
-    request<CourseVersion>('GET', `/projects/${id}/creation/site/${siteId}`),
+    request<SiteVersion>('GET', `/projects/${id}/creation/site/${siteId}`),
   reviseCreationSite: (id: string, runId: string, feedback: string) =>
     request<Creation>('POST', `/projects/${id}/creation/site`, { runId, feedback }),
   approveCreationSite: (id: string, siteId: string) =>

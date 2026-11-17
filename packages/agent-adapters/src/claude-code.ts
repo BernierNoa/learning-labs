@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { promisify } from 'node:util';
 import { ACTIVITY_TYPES, agentEventSchema, QUESTION_KINDS, CONNECTOR_NOT_CONFIGURED_MESSAGE, type AgentEvent, type ConnectorStatusDto, type PlatformConfig, type RunStep } from '@learning-labs/contracts';
 import { skillInstallPlan } from './skill';
+import { publishSiteFiles, validateSite } from './site-bundle';
 import type {
   AgentAdapter, AgentEventSink, AgentOutcome, AgentResumeRequest, AgentStartRequest, SkillCheckRequest, SkillCheckResult,
 } from './types';
@@ -25,6 +26,7 @@ export async function lookupUser(name: string, passwdPath = '/etc/passwd'): Prom
   return null;
 }
 
+const SITE_REPAIR_ATTEMPTS = 2;
 export const CLAUDE_SUPPORTED_STEPS: readonly RunStep[] = ['analyse', 'plan', 'generation'];
 
 export type ClaudeCodeOptions = {
@@ -134,15 +136,41 @@ export class ClaudeCodeAdapter implements AgentAdapter {
     if (child) killTree(child);
   }
 
+  private sessions = new Map<string, string>();
+
+  /** Lance l'agent ; pour un site, contrôle le dossier produit et relance l'agent (même session) avec la liste des erreurs. */
   private async execute(req: AgentStartRequest, sink: AgentEventSink, sessionId: string | null, answers: AgentResumeRequest['newAnswers']): Promise<AgentOutcome> {
+    let outcome = await this.executeOnce(req, sink, sessionId, answers);
+    const planModuleIds = (req.context.currentPlan?.modules ?? []).map((m) => m.id);
+    for (let attempt = 1; attempt <= SITE_REPAIR_ATTEMPTS + 1; attempt++) {
+      const site = outcome.kind === 'completed' && req.step === 'generation' ? (outcome.result as { site?: { dir?: string } } | null)?.site : undefined;
+      if (!site?.dir || !/^[A-Za-z0-9_-]{1,40}$/.test(site.dir)) return outcome;
+      const check = await validateSite(join(req.workspaceDir, site.dir), { skillDir: await this.skillDir(), planModuleIds });
+      if (check.ok) return outcome;
+      if (attempt > SITE_REPAIR_ATTEMPTS) {
+        return { kind: 'failed', code: 'INVALID_SITE', message: `Site refusé après ${SITE_REPAIR_ATTEMPTS} correction(s) : ${check.errors.slice(0, 6).join(' | ').slice(0, 1500)}` };
+      }
+      const session = this.sessions.get(req.runId) ?? sessionId;
+      if (!session) return { kind: 'failed', code: 'INVALID_SITE', message: `Site refusé : ${check.errors.slice(0, 6).join(' | ').slice(0, 1500)}` };
+      outcome = await this.executeOnce(req, sink, session, [], repairPrompt(check.errors, site.dir));
+    }
+    return outcome;
+  }
+
+  async skillDir(): Promise<string> {
+    const p = await this.prepare();
+    return skillInstallPlan('claude_code', this.cfg.skill.name, this.cfg.skill.source ?? 'https://invalid.invalid', p.home).targetDir;
+  }
+
+  private async executeOnce(req: AgentStartRequest, sink: AgentEventSink, sessionId: string | null, answers: AgentResumeRequest['newAnswers'], promptOverride?: string): Promise<AgentOutcome> {
     if (!CLAUDE_SUPPORTED_STEPS.includes(req.step)) {
       return { kind: 'failed', code: 'STEP_NOT_SUPPORTED', message: `Étape « ${req.step} » non prise en charge par le connecteur Claude Code` };
     }
     const p = await this.prepare();
-    await this.prepareWorkspace(req, p, answers);
+    await this.prepareWorkspace(req, p, answers, promptOverride !== undefined);
 
     const tools = 'Read,Write,Edit,Glob,Grep,Skill';
-    const args = ['-p', buildPrompt(req, sessionId !== null && answers.length > 0), '--output-format', 'stream-json', '--verbose',
+    const args = ['-p', promptOverride ?? buildPrompt(req, sessionId !== null && answers.length > 0), '--output-format', 'stream-json', '--verbose',
       '--permission-mode', 'acceptEdits', '--tools', tools, '--allowedTools', tools];
     if (sessionId) args.push('--resume', sessionId);
 
@@ -165,7 +193,7 @@ export class ClaudeCodeAdapter implements AgentAdapter {
         if (!line) continue;
         try {
           const m = JSON.parse(line) as { type?: string; subtype?: string; session_id?: string; is_error?: boolean; result?: string };
-          if (m.session_id && (m.type === 'system' || m.type === 'result')) void sink.recordSession(m.session_id);
+          if (m.session_id && (m.type === 'system' || m.type === 'result')) { this.sessions.set(req.runId, m.session_id); void sink.recordSession(m.session_id); }
           if (m.type === 'result' && m.is_error) isError = String(m.result ?? 'erreur');
         } catch { /* ligne non JSON : ignorée */ }
       }
@@ -219,8 +247,12 @@ export class ClaudeCodeAdapter implements AgentAdapter {
   }
 
   /** Dépose contexte et documents dans l'espace de travail, puis en donne la propriété à l'agent. */
-  private async prepareWorkspace(req: AgentStartRequest, p: Prepared, answers: AgentResumeRequest['newAnswers']) {
+  private async prepareWorkspace(req: AgentStartRequest, p: Prepared, answers: AgentResumeRequest['newAnswers'], repair = false) {
     await mkdir(join(req.workspaceDir, 'sources'), { recursive: true });
+    if (req.step === 'generation' && !repair && !(await stat(join(req.workspaceDir, 'site')).then(() => true, () => false))) {
+      // Le site part du starter du skill (moteur, styles, thème) ou de la version précédente en cas de retouche.
+      await publishSiteFiles(req.previousSiteDir ?? join(await this.skillDir(), 'assets', 'starter'), join(req.workspaceDir, 'site'));
+    }
     for (const d of req.documentFiles) {
       const safe = basename(d.originalName).replace(/[^\w.\- ]+/g, '_').slice(0, 120) || 'document';
       await cp(d.sourcePath, join(req.workspaceDir, 'sources', `${d.id.slice(0, 8)}-${safe}`));
@@ -297,12 +329,13 @@ export function buildPrompt(req: Pick<AgentStartRequest, 'step' | 'guide'> & { r
       `Écris dans events.jsonl {"type":"plan.proposed","payload":{"plan":{"modules":[{id,title,objective,prerequisites,sources:[{documentId,locator}],activities:[{id,type,title,description}]}]}}}. Types : ${ACTIVITY_TYPES.join('|')}. Identifiants uniques, prérequis internes sans cycle, sources du contexte.`,
     ].join('\n'),
     generation: [
-      'Génère dans result.json un cours complet et concis, avec des exemples, indices utiles et corrections. Évite de répéter la même explication dans une leçon et une lecture. Utilise les sources pertinentes selon le plan.',
-      'Ajoute course:{title,introduction,theme:"sauge"|"bleu"|"ambre",modules:[{moduleId,lessons:[{title,paragraphs:[texte]}],activities:[...],recap}]}. Au moins une leçon par module. Reprends tous les identifiants du plan exactement une fois.',
-      'Activités {activityId,title,kind,...}. lecture : paragraphs. quiz : prompt,hints,choices,correctIndex (index à partir de zéro),explanation. quiz_series : questions [{prompt,hints,choices,correctIndex,explanation,reviewModuleId?}]. pratique : prompt,hints,criteria,explanation.',
-      'Respecte le type lecture, et utilise quiz ou quiz_series pour les quiz selon le nombre de questions prévu. Pour un exercice, une expérience ou un projet, utilise quiz, quiz_series ou pratique.',
-      'Applique feedback pour les retouches. previousCourseFile indexe les fichiers des modules précédents. Ouvre seulement les modules concernés. Pour conserver les autres modules à l’identique, renvoie seulement les modules modifiés et ajoute reusePreviousModules:true à la racine du résultat.',
-      'Vérifie les réponses, les identifiants et la couverture du plan.',
+      'Tu construis un SITE D\'APPRENTISSAGE complet avec le skill « build-learning-sites ». Le dossier `site/` contient déjà son starter (moteur, styles, thème, exemple) : tu n\'as pas de shell, tu édites les fichiers.',
+      'Avant d\'écrire, lis le SKILL.md du skill puis, selon le besoin, references/content-contract.md, interface.md, pedagogy.md, personalization-and-questions.md et assessment.md. Respecte « Sortir du site générique » : ce site doit refléter ce que la personne a dit (profil, réponses, préférences, échéance, centres d\'intérêt), pas le squelette d\'exemple.',
+      'Fichiers à produire : (1) `site/course.json` : en-tête seulement, avec `"modules": []` ; id stable, sampleCourse false, language, passRatio, eyebrow, sidebar:true, startChoice:true, badges:true, project (fil rouge) ; pas de `persistence` serveur. (2) UN fichier par module `site/modules/NN-<id>.json` (NN sur deux chiffres, ordre du plan) : l\'`id` du module est EXACTEMENT l\'identifiant du plan validé, aucun module en plus ou en moins. Chaque module est complet : objective, hook, duration, tagline, group, prerequisites, objectives, 3 à 5 leçons avec exemple décomposé, vocabulary, activity (une expérience qui change quelque chose d\'explicable ; `trace` pour du code), practice sur les niveaux 1 à 3 (au moins 2 questions par niveau) et quiz corrigé avec indices. Pour la programmation : questions `text` avec `code` et labo `trace`, pas seulement des QCM. (3) `site/theme.css` : identité visuelle propre au sujet et au public (jetons de :root), contrastes >= 4,5:1, mode sombre conservé.',
+      'Interdits (la plateforme rejette le site) : ressource ou police distante, @import, iframe, eval, fetch hors course.json, lien symbolique, fichier hors html/css/js/json/images/polices. N\'édite app.js, memory.js ou index.html que si indispensable et sans changer le contrat.',
+      'Écris module par module, vérifie les réponses et les identifiants au fur et à mesure. La plateforme exécute ensuite le validateur du skill ; en cas d\'erreur tu seras relancé avec la liste à corriger.',
+      'Applique feedback pour les retouches : `site/` contient alors la version précédente à améliorer sans la réécrire entièrement.',
+      'Termine en écrivant result.json : {"summary":"…","validation":{"passed":true,"checks":[…]},"site":{"dir":"site"}}. N\'écris pas de champ course.',
     ].join('\n'),
   };
   return [
@@ -310,4 +343,13 @@ export function buildPrompt(req: Pick<AgentStartRequest, 'step' | 'guide'> & { r
     guide, instructions[req.step], questionEvent,
     'Écris result.json : {"summary":"…","validation":{"passed":true,"checks":[{"name":"…","passed":true}]}} lorsque les contrôles ont réussi. Termine immédiatement avec un bref accusé de réception.',
   ].filter(Boolean).join('\n');
+}
+
+/** Consigne de reprise quand le contrôle du site a échoué. */
+export function repairPrompt(errors: string[], dir: string): string {
+  return [
+    `Le contrôle de \`${dir}/\` a échoué. Corrige uniquement ces erreurs dans les fichiers du site, sans refaire ce qui est valide :`,
+    ...errors.slice(0, 40).map((e) => `- ${e}`),
+    `Puis réécris result.json avec {"summary":"…","validation":{"passed":true,"checks":[…]},"site":{"dir":"${dir}"}}. Termine par un bref accusé de réception.`,
+  ].join('\n');
 }

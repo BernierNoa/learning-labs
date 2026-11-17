@@ -25,6 +25,18 @@ L'API et le worker sont deux processus qui ne communiquent **que par la base** :
 
 **Connecteurs.** `AgentAdapter` : `checkAvailability`, `ensureSkill`, `start`, `resume`, `cancel`, et un `AgentEventSink` pour émettre des événements et enregistrer l'identifiant de session. Codex est un `UnconfiguredAdapter` : il ne produit jamais de faux résultat. Claude Code (`ClaudeCodeAdapter`) n'est actif que si `AGENT_PROVIDER=claude_code`, que l'utilisateur d'exécution est non-root et que l'agent est connecté ; il ne prend en charge que `analyse` et `plan`. Protocole : le worker dépose `context.json` et `sources/` dans l'espace de travail, lance `claude -p` sans shell, relit `events.jsonl` (validé par `agentEventSchema`) puis `result.json` (validé par `runResultSchema`). Annulation et délai maximal tuent le processus.
 
+## Sites générés par le skill (depuis le 2026-11-17)
+
+L'étape `generation` produit un **site statique** au format du skill `build-learning-sites` au lieu d'un JSON de cours :
+
+1. L'adaptateur amorce `workspace/site/` avec le starter du skill (ou la version précédente pour une retouche : `previousSiteLocation`).
+2. L'agent (sans shell) écrit `course.json` (en-tête), `modules/NN-<id>.json` (un fichier par module, id = id du plan), `theme.css`, puis `result.json` avec `site: { dir: "site" }`.
+3. `validateSite` (`packages/agent-adapters/src/site-bundle.ts`) assemble les modules, applique les limites et contrôles statiques (pas de ressource externe, `eval`, iframe, lien symbolique, extension inconnue, `fetch` hors `course.json`), vérifie que les modules correspondent exactement au plan, puis exécute `validate_course.py` du skill. En cas d'erreur, l'adaptateur relance l'agent (même session) avec la liste, 2 fois au plus.
+4. Le worker re-contrôle, copie le dossier dans `DATA_DIR/sites/<tâche>` et `runs.complete` enregistre une `site_version` (`manifest.kind = "static"`, `location` renseigné). L'ancien format (`course`) reste lu.
+5. L'API sert les fichiers sous `/api/projects/:id/creation/site/:siteId/files/*` (authentification du projet, CSP `default-src 'none'; script-src 'self'; connect-src 'self'…`, `X-Frame-Options: SAMEORIGIN`), le web les affiche dans un iframe.
+
+Limite connue : le JavaScript du site s'exécute sur la même origine que l'application (contrôles statiques + CSP, pas de bac à sable). Acceptable en usage solo derrière un proxy authentifié ; à isoler (origine distincte ou `iframe sandbox`) avant un usage multi-utilisateur. La progression du site reste dans le navigateur (stockage local).
+
 ## File de tâches
 
 - États d'exécution : `en_attente → active → attente_utilisateur / reussie / echouee / annulee` (table de transitions dans `contracts`).

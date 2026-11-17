@@ -82,5 +82,13 @@ export const runResultSchema = z.object({
   }).refine((v) => v.checks.every((c) => c.passed), 'Tous les contrôles de validation doivent réussir'),
   artifacts: z.array(artifactReadySchema.shape.payload).default([]),
   course: courseSchema.optional(),
+  /** Site statique produit avec le skill : `dir` est écrit par l'agent, le reste est ajouté par le worker après contrôle. */
+  site: z.object({
+    dir: z.string().regex(/^[A-Za-z0-9_-]{1,40}$/),
+    location: z.string().max(300).optional(),
+    title: z.string().max(200).optional(),
+    moduleIds: z.array(z.string().max(100)).max(200).optional(),
+    fileCount: z.number().int().min(0).optional(),
+  }).optional(),
 });
 export type RunResult = z.infer<typeof runResultSchema>;

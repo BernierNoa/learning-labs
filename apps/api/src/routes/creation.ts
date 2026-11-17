@@ -1,4 +1,8 @@
 import type { FastifyInstance } from 'fastify';
+import { createReadStream } from 'node:fs';
+import { stat } from 'node:fs/promises';
+import { extname, resolve, sep } from 'node:path';
+import { SITE_CONTENT_TYPES } from '@learning-labs/agent-adapters';
 import { courseSchema, planContentSchema, runResultSchema } from '@learning-labs/contracts';
 import { transaction } from '@learning-labs/database';
 import { z } from 'zod';
@@ -153,7 +157,7 @@ export function registerCreationRoutes(app: FastifyInstance, ctx: Ctx) {
       const previousSite = previousSiteId ? ctx.repos.siteVersions.get(previousSiteId) : undefined;
       const run = runs.enqueue({
         projectId: id, step: 'generation', ...prepared,
-        input: { ...previousInput, feedback: input.feedback || previousInput.feedback, previousCourse: previousSite?.manifest.course ?? previousInput.previousCourse },
+        input: { ...previousInput, feedback: input.feedback || previousInput.feedback, previousCourse: previousSite?.manifest.course ?? previousInput.previousCourse, previousSiteLocation: previousSite?.location ?? undefined },
       });
       db.prepare('UPDATE learning_creation SET run_id = ? WHERE project_id = ?').run(run.id, id);
       return getCreation(ctx, id);
@@ -181,12 +185,46 @@ export function registerCreationRoutes(app: FastifyInstance, ctx: Ctx) {
       throw new ApiError(404, 'NOT_FOUND', 'Aperçu introuvable');
     }
     reply.header('Cache-Control', 'private, no-store');
+    const plan = planContentSchema.parse(site.manifest.plan);
+    if (site.manifest.kind === 'static') {
+      return {
+        kind: 'static' as const, id: site.id, version: site.version, approved: current.approvedSiteId === site.id,
+        title: String(site.manifest.title ?? 'Parcours'),
+        modules: plan.modules.map((module) => ({ id: module.id, title: module.title, objective: module.objective })),
+      };
+    }
     return {
       id: site.id,
       version: site.version,
       approved: current.approvedSiteId === site.id,
       course: courseSchema.parse(site.manifest.course),
-      plan: planContentSchema.parse(site.manifest.plan),
+      plan,
     };
   });
+
+  // Fichiers du site généré : servis derrière l'authentification, avec une politique de contenu stricte (aucun accès externe).
+  const serveSiteFile = async ({ user, params }: { user: { id: string }; params: { id: string; siteId: string; '*'?: string } }, reply: import('fastify').FastifyReply) => {
+    const { id } = ownedProject(ctx, user.id, params.id);
+    const current = getCreation(ctx, id);
+    const site = ctx.repos.siteVersions.get(params.siteId);
+    if (!site || site.projectId !== id || site.manifest.kind !== 'static' || !site.location
+      || (current.site?.id !== site.id && current.approvedSiteId !== site.id)) {
+      throw new ApiError(404, 'NOT_FOUND', 'Site introuvable');
+    }
+    const rel = decodeURIComponent(params['*'] || 'index.html');
+    if (rel.includes('\0') || rel.split('/').some((part) => part === '..' || part.startsWith('.'))) throw new ApiError(404, 'NOT_FOUND', 'Fichier introuvable');
+    const root = ctx.storage.resolveStored(site.location);
+    const file = resolve(root, rel);
+    const type = SITE_CONTENT_TYPES[extname(file).toLowerCase()];
+    if (!file.startsWith(root + sep) || !type) throw new ApiError(404, 'NOT_FOUND', 'Fichier introuvable');
+    const info = await stat(file).catch(() => null);
+    if (!info?.isFile()) throw new ApiError(404, 'NOT_FOUND', 'Fichier introuvable');
+    reply.header('Content-Type', type);
+    reply.header('Cache-Control', 'private, no-store');
+    reply.header('Content-Security-Policy', "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'");
+    reply.header('X-Frame-Options', 'SAMEORIGIN');
+    return reply.send(createReadStream(file));
+  };
+  app.get<{ Params: { id: string; siteId: string } }>('/projects/:id/creation/site/:siteId/files', async (_request, reply) => reply.redirect('files/'));
+  app.get<{ Params: { id: string; siteId: string; '*': string } }>('/projects/:id/creation/site/:siteId/files/*', serveSiteFile);
 }
