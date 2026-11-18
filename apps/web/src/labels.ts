@@ -41,3 +41,32 @@ export function projectNextStep(project: { state: ProjectState; documentCount: n
       : { path: 'documents', label: 'Ajouter des documents' };
   }
 }
+
+const PROJECT_ORDER: ProjectState[] = ['brouillon', 'analyse', 'questions_en_attente', 'plan_a_valider', 'prototype', 'generation', 'verification', 'apercu_pret', 'publie'];
+export type StepStatus = 'done' | 'current' | 'todo';
+export const PROJECT_STEPS = [
+  { key: 'documents', label: 'Documents', path: 'documents' },
+  { key: 'profil', label: 'Profil', path: 'apprentissage' },
+  { key: 'plan', label: 'Plan', path: 'plan' },
+  { key: 'site', label: 'Site', path: 'site' },
+] as const;
+
+/** Avancement d'un projet en quatre étapes, déduit de son état (sans appel réseau). */
+export function projectProgress(project: { state: ProjectState; documentCount: number }) {
+  const at = PROJECT_ORDER.indexOf(project.state);
+  const known = at >= 0;
+  const done = [project.documentCount > 0, known && at >= 3, known && at >= 4, known && at >= 7];
+  const current = done.findIndex((d) => !d);
+  const steps = PROJECT_STEPS.map((step, i) => ({ ...step, status: (done[i] ? 'done' : i === current ? 'current' : 'todo') as StepStatus }));
+  const complete = current === -1;
+  return { steps, complete, caption: complete ? 'Parcours prêt' : `Étape ${current + 1} sur ${steps.length} · ${steps[current]!.label}` };
+}
+
+export type StatusTone = 'ok' | 'busy' | 'warn' | 'err' | 'muted';
+export function stateTone(state: ProjectState): StatusTone {
+  if (state === 'erreur') return 'err';
+  if (state === 'apercu_pret' || state === 'publie') return 'ok';
+  if (['analyse', 'prototype', 'generation', 'verification'].includes(state)) return 'busy';
+  if (state === 'archive') return 'muted';
+  return 'warn';
+}

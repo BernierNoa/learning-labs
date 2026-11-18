@@ -43,10 +43,10 @@ export function CreationStep({ projectId, onChange }: { projectId: string; onCha
 
   return <section className="stack">
     <h2>Créer mon parcours avec l’IA</h2>
-    <ol className="steps" aria-label="Étapes de création">
-      <li aria-current={needsAnalysis ? 'step' : undefined}>Profil d’apprentissage{data.profileApproved && ' ✓'}</li>
-      <li aria-current={editingPlan ? 'step' : undefined}>Plan pédagogique{data.planApproved && ' ✓'}</li>
-      <li aria-current={creatingSite ? 'step' : undefined}>Site d’apprentissage{data.site?.id && data.site.id === data.approvedSiteId && ' ✓'}</li>
+    <ol className="progress-steps" aria-label="Étapes de création">
+      <li aria-current={needsAnalysis ? 'step' : undefined} data-done={data.profileApproved || undefined}><span className="step-dot" aria-hidden="true">{data.profileApproved ? '✓' : 1}</span>Profil d’apprentissage</li>
+      <li aria-current={editingPlan ? 'step' : undefined} data-done={data.planApproved || undefined}><span className="step-dot" aria-hidden="true">{data.planApproved ? '✓' : 2}</span>Plan pédagogique</li>
+      <li aria-current={creatingSite ? 'step' : undefined} data-done={(data.site?.id && data.site.id === data.approvedSiteId) || undefined}><span className="step-dot" aria-hidden="true">{data.site?.id && data.site.id === data.approvedSiteId ? '✓' : 3}</span>Site d’apprentissage</li>
     </ol>
     {(message || error) && <ErrorBox message={message ?? error ?? ''} />}
     {run?.error && <ErrorBox message={run.error} />}
@@ -56,8 +56,8 @@ export function CreationStep({ projectId, onChange }: { projectId: string; onCha
         {run ? 'Relancer l’analyse' : 'Lancer l’analyse du profil'}
       </button></div>
     </> : null}
-    {run?.state === 'en_attente' && <p role="status">Tâche dans la file d’attente…</p>}
-    {run?.state === 'active' && <p role="status">{run.step === 'analyse' ? 'L’IA analyse ton profil…' : run.step === 'generation' ? 'L’IA construit ton site d’apprentissage…' : 'L’IA prépare ton plan pédagogique…'}</p>}
+    {run?.state === 'en_attente' && <p role="status" className="status-line">Tâche dans la file d’attente…</p>}
+    {run?.state === 'active' && <p role="status" className="status-line status-line--busy">{run.step === 'analyse' ? 'L’IA analyse ton profil…' : run.step === 'generation' ? 'L’IA construit ton site d’apprentissage…' : 'L’IA prépare ton plan pédagogique…'}</p>}
     {run?.state === 'attente_utilisateur' && <PendingQuestions projectId={projectId} runId={run.id} onChange={reload} />}
     {running && run && <div><button className="btn secondary" disabled={busy} onClick={() => act(() => api.cancelRun(projectId, run.id))}>Annuler la tâche</button></div>}
     {needsAnalysis && run?.step === 'analyse' && run.state === 'reussie' && <>

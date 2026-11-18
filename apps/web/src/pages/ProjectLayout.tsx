@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Link, NavLink, Navigate, Route, Routes, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { api } from '../api';
 import { useAsync } from '../hooks';
-import { PROJECT_STATE_LABELS, projectNextStep } from '../labels';
+import { PROJECT_STATE_LABELS, projectNextStep, projectProgress, stateTone } from '../labels';
 import { ErrorBox, Loading } from '../ui';
 import { DocumentsStep } from './DocumentsStep';
 import { LearnStep } from './LearnStep';
@@ -30,46 +30,65 @@ export function ProjectLayout() {
     try { await api.archiveProject(id); nav('/'); } catch (e) { setMsg((e as Error).message); }
   }
 
+  const progress = projectProgress(project);
+  const ready = project.state === 'apercu_pret' || project.state === 'publie';
   return (
     <>
       <Link className="back-link" to="/">← Projets</Link>
-      <div className="project-heading" style={{ display: 'flex', justifyContent: 'space-between', gap: 16, flexWrap: 'wrap', alignItems: 'flex-start' }}>
+      <header className="project-head">
         <div>
           {editing ? (
-            <form onSubmit={(e) => { e.preventDefault(); rename(); }} style={{ display: 'flex', gap: 8 }}>
+            <form onSubmit={(e) => { e.preventDefault(); rename(); }} className="rename-form">
               <label className="sr-only" htmlFor="rename">Nom du projet</label>
               <input id="rename" type="text" value={name} onChange={(e) => setName(e.target.value)} maxLength={120} autoFocus />
               <button className="btn sm">Enregistrer</button>
               <button type="button" className="btn secondary sm" onClick={() => setEditing(false)}>Annuler</button>
             </form>
           ) : (
-            <h1 style={{ fontSize: 'clamp(1.8rem, 4vw, 2.8rem)', letterSpacing: '-0.03em', margin: 0 }}>{project.name}</h1>
+            <h1>{project.name}</h1>
           )}
-          <p className="muted" style={{ margin: '6px 0 0' }}>
-            <span className={`badge ${project.state === 'erreur' ? 'err' : 'accent'}`}>{PROJECT_STATE_LABELS[project.state]}</span>
-            {project.description && <span> · {project.description}</span>}
+          <p className="project-head__meta">
+            <span className={`status status--${stateTone(project.state)}`}>{PROJECT_STATE_LABELS[project.state]}</span>
+            {project.description && <span className="muted">{project.description}</span>}
           </p>
         </div>
-        <div style={{ display: 'flex', gap: 8 }}>
+        <div className="project-head__actions">
           <button className="btn secondary sm" onClick={() => { setName(project.name); setEditing(true); }}>Renommer</button>
           <button className="btn secondary sm" onClick={archive}>Archiver</button>
         </div>
-      </div>
+      </header>
       {msg && <ErrorBox message={msg} />}
 
-      <div className="creation-entry">
-        {profileOpen
-          ? <button className="btn" type="submit" form="learning-profile-form">Créer mon parcours avec l’IA</button>
-          : <Link className="btn" to="creation">Créer mon parcours avec l’IA</Link>}
-      </div>
+      <section className={`next-card ${ready ? 'next-card--ready' : ''}`} aria-label="Prochaine étape">
+        <div>
+          <p className="eyebrow">{ready ? 'Parcours prêt' : 'Prochaine étape'}</p>
+          <p className="next-card__title">{ready ? 'Ton site d’apprentissage est prêt à être utilisé.' : 'Crée ton parcours avec l’IA : profil, plan, puis site.'}</p>
+          {!ready && <p className="muted small">{progress.caption}</p>}
+        </div>
+        <div className="next-card__actions">
+          {ready
+            ? <>
+              <Link className="btn" to="site">Ouvrir le site</Link>
+              <Link className="btn secondary" to="creation">Retoucher</Link>
+            </>
+            : profileOpen
+              ? <button className="btn" type="submit" form="learning-profile-form">Créer mon parcours avec l’IA</button>
+              : <Link className="btn" to="creation">Créer mon parcours avec l’IA</Link>}
+        </div>
+      </section>
 
       <div className="project-workspace">
       <nav aria-label="Étapes du projet">
         <ol className="steps">
-          <li><NavLink to="documents">Documents <span>{project.documentCount}</span></NavLink></li>
-          <li><NavLink to="apprentissage">Profil d’apprentissage</NavLink></li>
-          <li><NavLink to="plan">Plan pédagogique</NavLink></li>
-          <li><NavLink to="site">Aperçu du site</NavLink></li>
+          {progress.steps.map((step, index) => (
+            <li key={step.key}>
+              <NavLink to={step.path} data-status={step.status}>
+                <span className="step-dot" aria-hidden="true">{step.status === 'done' ? '✓' : index + 1}</span>
+                <span className="step-label">{step.key === 'profil' ? 'Profil d’apprentissage' : step.key === 'plan' ? 'Plan pédagogique' : step.key === 'site' ? 'Aperçu du site' : 'Documents'}</span>
+                {step.key === 'documents' && <span className="step-count">{project.documentCount}</span>}
+              </NavLink>
+            </li>
+          ))}
         </ol>
       </nav>
 
