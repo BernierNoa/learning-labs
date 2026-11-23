@@ -19,7 +19,7 @@ describe('migration 0007 (connecteur antigravity)', () => {
     const dir = mkdtempSync(join(tmpdir(), 'll-mig-'));
     try {
       const path = join(dir, 'db.sqlite');
-      const before = MIGRATIONS.slice(0, 6);
+      const before = MIGRATIONS.slice(0, 6); const upTo7 = MIGRATIONS.slice(0, 7);
       const first = openDatabase(path); migrate(first, before);
       first.prepare("INSERT INTO users(id,external_id,email,display_name,created_at,last_seen_at) VALUES ('u','x','e','n','t','t')").run();
       first.prepare("INSERT INTO projects(id,owner_id,name,created_at,updated_at) VALUES ('p','u','P','t','t')").run();
@@ -29,13 +29,51 @@ describe('migration 0007 (connecteur antigravity)', () => {
       expect(() => insert(first, 'x0', 'antigravity')).toThrow(/CHECK/);
       const other = openDatabase(path); other.prepare('SELECT count(*) FROM runs').get();
       const migrator = openDatabase(path);
-      expect(migrate(migrator)).toEqual(['0007_provider_antigravity']);
+      expect(migrate(migrator, upTo7)).toEqual(['0007_provider_antigravity']);
       for (const [i, db] of [migrator, other, first].entries()) insert(db, `x${i + 1}`, 'antigravity');
       expect(() => insert(migrator, 'bad', 'inconnu')).toThrow(/CHECK/);
       expect(migrator.prepare('SELECT count(*) AS n FROM runs').get()).toEqual({ n: 4 });
       expect(migrator.prepare('PRAGMA integrity_check').get()).toEqual({ integrity_check: 'ok' });
       for (const db of [first, other, migrator]) db.close();
     } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+});
+
+describe('préférences de la personne', () => {
+  it('préremplissent les nouveaux projets sans reprendre les champs propres au projet', () => {
+    const { repos, alice, bob } = memoryRepos();
+    expect(repos.preferences.get(alice.id)).toEqual({});
+    const first = repos.projects.create(alice.id, 'PHP', '');
+    expect(repos.profiles.get(first.id).updatedAt).toBeNull();
+    repos.preferences.save(alice.id, { objective: 'Réussir le partiel', tone: 'direct', analogyInterests: ['football'], density: 'concis' } as never);
+    const second = repos.projects.create(alice.id, 'SQL', '');
+    expect(repos.profiles.get(second.id)).toMatchObject({ tone: 'direct', analogyInterests: ['football'], objective: '', declaredLevel: '' });
+    expect(repos.preferences.get(alice.id)).not.toHaveProperty('objective');
+    expect(repos.profiles.get(repos.projects.create(bob.id, 'X', '').id).tone).toBe('neutre');
+    repos.preferences.save(alice.id, { tone: 'chaleureux' } as never);
+    expect(repos.preferences.get(alice.id)).toMatchObject({ tone: 'chaleureux', analogyInterests: ['football'] });
+  });
+
+  it('ignore une valeur enregistrée invalide au lieu de bloquer la création', () => {
+    const { repos, alice, db } = memoryRepos();
+    db.prepare("INSERT INTO user_learning_preferences (user_id, data, updated_at) VALUES (?, ?, 't')").run(alice.id, JSON.stringify({ tone: 'nimporte', density: 'concis' }));
+    expect(repos.preferences.get(alice.id)).toEqual({ density: 'concis' });
+    expect(() => repos.projects.create(alice.id, 'P', '')).not.toThrow();
+  });
+});
+
+describe('migration 0008 (reprise des préférences existantes)', () => {
+  it('reprend les préférences du profil le plus récent de chaque utilisateur', () => {
+    const db = openDatabase(':memory:'); migrate(db, MIGRATIONS.slice(0, 7));
+    db.prepare("INSERT INTO users(id,external_id,email,display_name,created_at,last_seen_at) VALUES ('u','x','e','n','t','t')").run();
+    for (const [id, at] of [['p1', '2026-01-01'], ['p2', '2026-02-01']] as const) {
+      db.prepare("INSERT INTO projects(id,owner_id,name,created_at,updated_at) VALUES (?, 'u','P','t','t')").run(id);
+      db.prepare('INSERT INTO learning_profiles (project_id, data, updated_at) VALUES (?,?,?)').run(id, JSON.stringify({ objective: id, tone: id === 'p2' ? 'direct' : 'neutre', analogyInterests: id === 'p2' ? ['jazz'] : [] }), at);
+    }
+    migrate(db);
+    const row = db.prepare('SELECT data FROM user_learning_preferences WHERE user_id = ?').get('u') as { data: string };
+    expect(JSON.parse(row.data)).toMatchObject({ tone: 'direct', analogyInterests: ['jazz'] });
+    expect(JSON.parse(row.data)).not.toHaveProperty('objective');
   });
 });
 

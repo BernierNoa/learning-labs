@@ -94,6 +94,13 @@ export type ProfileInput = z.infer<typeof profileInputSchema>;
 
 export const profileUpdateSchema = profileInputSchema.partial();
 
+/** Préférences propres à la personne (valables pour tous ses projets) ; le reste du profil est propre au projet. */
+export const PROFILE_PREFERENCE_KEYS = [
+  'weeklyMinutes', 'analogyInterests', 'explanationStyles', 'tone', 'density', 'visualPreferences', 'assessmentMode', 'progressionMode',
+] as const;
+export type ProfilePreferences = Partial<Pick<ProfileInput, (typeof PROFILE_PREFERENCE_KEYS)[number]>>;
+export const profilePreferencesSchema = profileInputSchema.pick(Object.fromEntries(PROFILE_PREFERENCE_KEYS.map((k) => [k, true])) as Record<(typeof PROFILE_PREFERENCE_KEYS)[number], true>).partial();
+
 export const DEFAULT_PROFILE: ProfileInput = {
   objective: '',
   declaredLevel: '',

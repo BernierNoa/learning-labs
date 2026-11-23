@@ -16,8 +16,13 @@ export function registerLearningRoutes(app: FastifyInstance, ctx: Ctx) {
   app.patch('/projects/:id/profile', async (req) => {
     const p = pid(req);
     if (p.state === 'archive') throw new ApiError(409, 'INVALID_STATE', 'Projet archivé');
-    return { profile: profiles.update(p.id, profileUpdateSchema.parse(req.body)) };
+    const patch = profileUpdateSchema.parse(req.body);
+    const profile = profiles.update(p.id, patch);
+    // Les préférences (ton, style, densité…) suivent la personne : elles préremplissent ses prochains projets.
+    ctx.repos.preferences.save(req.user.id, patch);
+    return { profile };
   });
+  app.get('/preferences', async (req) => ({ preferences: ctx.repos.preferences.get(req.user.id) }));
 
   // ----- Questions / réponses -----
   app.get('/projects/:id/questions', async (req) => ({ questions: questions.list(pid(req).id) }));

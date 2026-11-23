@@ -66,6 +66,7 @@ function ProfileForm({ projectId, initial }: { projectId: string; initial: Profi
           <input id="interests" type="text" aria-describedby="interests-hint" value={interests} onChange={(e) => { setInterests(e.target.value); set('analogyInterests', e.target.value.split(',').map((s) => s.trim()).filter(Boolean)); }} />
         </Field>
         <fieldset><legend>Préférences d’explication</legend>
+          <p className="muted small">Enregistrées pour toi : tes prochains projets les reprennent automatiquement.</p>
           <div className="checks">{EXPLANATION_STYLES.map((s) => (
             <label key={s}><input type="checkbox" checked={p.explanationStyles.includes(s)} onChange={() => toggle(s)} />{STYLE_LABELS[s]}</label>))}</div>
         </fieldset>

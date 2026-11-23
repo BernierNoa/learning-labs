@@ -1,9 +1,9 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import {
-  canTransitionProject, canTransitionRun, DEFAULT_PROFILE, STEP_PROJECT_STATES,
+  canTransitionProject, canTransitionRun, DEFAULT_PROFILE, PROFILE_PREFERENCE_KEYS, profilePreferencesSchema, STEP_PROJECT_STATES,
   agentEventSchema, platformEventSchema, runResultSchema, planContentSchema, courseSchema,
   type AgentEvent, type DocumentDto, type DocumentType, type EventDto, type HypothesisDto, type PlanContent,
-  type PlanVersionDto, type ProfileDto, type ProfileInput, type ProjectDto, type ProjectState, type ProviderId,
+  type PlanVersionDto, type ProfileDto, type ProfileInput, type ProfilePreferences, type ProjectDto, type ProjectState, type ProviderId,
   type QuestionDto, type QuestionKind, type RunDto, type RunState, type RunStep, type PlatformEvent,
 } from '@learning-labs/contracts';
 import { transaction, now, type Db } from './db';
@@ -83,12 +83,46 @@ export function createRepositories(db: Db) {
     },
   };
 
+  // ---------- Préférences d'apprentissage de la personne (communes à ses projets) ----------
+  const preferences = {
+    /** Seules les valeurs valides sont reprises ; une donnée corrompue ne bloque jamais la création d'un projet. */
+    get(userId: string): ProfilePreferences {
+      const r = one(db, 'SELECT data FROM user_learning_preferences WHERE user_id = ?', userId);
+      if (!r) return {};
+      try {
+        const raw = Object.fromEntries(Object.entries(JSON.parse(r.data) as Record<string, unknown>).filter(([, v]) => v !== null && v !== undefined));
+        const out: Record<string, unknown> = {};
+        for (const key of PROFILE_PREFERENCE_KEYS) {
+          if (!(key in raw)) continue;
+          if (profilePreferencesSchema.safeParse({ [key]: raw[key] }).success) out[key] = raw[key];
+        }
+        return out as ProfilePreferences;
+      } catch { return {}; }
+    },
+    /** Enregistre les préférences présentes dans `patch` (les champs propres au projet sont ignorés). */
+    save(userId: string, patch: Partial<ProfileInput>): ProfilePreferences {
+      const picked = Object.fromEntries(PROFILE_PREFERENCE_KEYS.filter((k) => k in patch).map((k) => [k, patch[k]]));
+      if (Object.keys(picked).length === 0) return preferences.get(userId);
+      const merged = { ...preferences.get(userId), ...picked };
+      run(db, `INSERT INTO user_learning_preferences (user_id, data, updated_at) VALUES (?,?,?)
+        ON CONFLICT(user_id) DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at`, userId, JSON.stringify(merged), now());
+      return preferences.get(userId);
+    },
+  };
+
   // ---------- Projets (toujours filtrés par propriétaire) ----------
   const projects = {
     create(ownerId: string, name: string, description: string): ProjectDto {
       const id = randomUUID(); const t = now();
-      run(db, 'INSERT INTO projects (id, owner_id, name, description, created_at, updated_at) VALUES (?,?,?,?,?,?)', id, ownerId, name, description, t, t);
-      return projects.get(ownerId, id)!;
+      return transaction(db, () => {
+        run(db, 'INSERT INTO projects (id, owner_id, name, description, created_at, updated_at) VALUES (?,?,?,?,?,?)', id, ownerId, name, description, t, t);
+        // Un nouveau projet reprend les préférences d'apprentissage déjà enregistrées pour la personne.
+        const saved = preferences.get(ownerId);
+        if (Object.keys(saved).length > 0) {
+          run(db, 'INSERT INTO learning_profiles (project_id, data, updated_at) VALUES (?,?,?)', id, JSON.stringify({ ...DEFAULT_PROFILE, ...saved }), t);
+        }
+        return projects.get(ownerId, id)!;
+      });
     },
     list(ownerId: string, includeArchived = false): ProjectDto[] {
       const sql = `${PROJECT_SELECT} WHERE p.owner_id = ? ${includeArchived ? '' : "AND p.state != 'archive'"} ORDER BY p.updated_at DESC`;
@@ -612,5 +646,5 @@ export function createRepositories(db: Db) {
     },
   };
 
-  return { users, tokens, projects, documents, profiles, questions, plans, runs, events, ingest, siteVersions, progress, db };
+  return { users, tokens, preferences, projects, documents, profiles, questions, plans, runs, events, ingest, siteVersions, progress, db };
 }
