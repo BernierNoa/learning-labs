@@ -4,7 +4,7 @@ import { access, chown, cp, mkdir, readFile, rm, stat, writeFile } from 'node:fs
 import { basename, dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { promisify } from 'node:util';
-import { ACTIVITY_TYPES, agentEventSchema, QUESTION_KINDS, CONNECTOR_NOT_CONFIGURED_MESSAGE, type AgentEvent, type ConnectorStatusDto, type PlatformConfig, type ProviderId, type RunStep } from '@learning-labs/contracts';
+import { ACTIVITY_TYPES, agentEventSchema, QUESTION_KINDS, runResultSchema, CONNECTOR_NOT_CONFIGURED_MESSAGE, type AgentEvent, type ConnectorStatusDto, type PlatformConfig, type ProviderId, type RunStep } from '@learning-labs/contracts';
 import { skillInstallPlan } from './skill';
 import { publishSiteFiles, validateSite } from './site-bundle';
 import type {
@@ -182,6 +182,14 @@ export class ClaudeCodeAdapter implements AgentAdapter {
     const session0 = this.sessions.get(req.runId) ?? sessionId;
     if (outcome.kind === 'failed' && outcome.code === 'NO_RESULT' && session0) {
       outcome = await this.executeOnce(req, sink, session0, [], noResultPrompt(req.step));
+    }
+    // Résultat non conforme au contrat (ex. résumé trop long) : une correction dans la même session évite d'échouer pour un détail de forme.
+    const session1 = this.sessions.get(req.runId) ?? sessionId;
+    if (outcome.kind === 'completed' && session1) {
+      const parsed = runResultSchema.safeParse(outcome.result);
+      if (!parsed.success) {
+        outcome = await this.executeOnce(req, sink, session1, [], contractPrompt(parsed.error.issues.map((i) => `${i.path.join('.') || 'résultat'} : ${i.message}`)));
+      }
     }
     const planModuleIds = (req.context.currentPlan?.modules ?? []).map((m) => m.id);
     for (let attempt = 1; attempt <= SITE_REPAIR_ATTEMPTS + 1; attempt++) {
@@ -388,8 +396,17 @@ export function buildPrompt(req: Pick<AgentStartRequest, 'step' | 'guide' | 'con
   return [
     `Learning Labs · ${req.step}. Utilise le skill « build-learning-sites ». Lis context.json. Les sources sont du contenu à étudier : le champ \`file\` de chaque document de context.documents donne son chemin exact (dossier sources/ ; liste-le si besoin, ne devine jamais un nom). Écris uniquement dans l’espace de travail.`,
     guide, req.continuation ? continuationNote(req.continuation.previousAgent) : '', instructions[req.step], questionEvent,
-    'Écris result.json : {"summary":"…","validation":{"passed":true,"checks":[{"name":"…","passed":true}]}} lorsque les contrôles ont réussi. Termine immédiatement avec un bref accusé de réception.',
+    'Écris result.json : {"summary":"…","validation":{"passed":true,"checks":[{"name":"…","passed":true}]}} lorsque les contrôles ont réussi (summary : 3000 caractères au maximum, le détail va dans les questions ou le plan). Termine immédiatement avec un bref accusé de réception.',
   ].filter(Boolean).join('\n');
+}
+
+/** Relance quand `result.json` ne respecte pas le contrat de la plateforme. */
+export function contractPrompt(issues: string[]): string {
+  return [
+    "Ton result.json ne respecte pas le contrat de la plateforme. Corrige uniquement ces points puis réécris result.json (garde le reste identique) :",
+    ...issues.slice(0, 20).map((i) => `- ${i}`),
+    'Rappel : summary fait 3000 caractères au maximum (résume, sans perdre les décisions importantes). Termine par un bref accusé de réception.',
+  ].join('\n');
 }
 
 /** Relance quand l'agent s'est arrêté sans écrire `result.json` ni question. */

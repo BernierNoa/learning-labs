@@ -36,7 +36,8 @@ console.log(JSON.stringify({ type: 'system', subtype: 'init', session_id: 'sess-
 fs.writeFileSync('args.txt', JSON.stringify(a));
 const ok = { summary: 'analyse faite', validation: { passed: true, checks: [{ name: 'lecture', passed: true }] }, artifacts: [] };
 const q = { type: 'question.requested', payload: { questionId: 'q1', kind: 'texte_libre', prompt: 'Objectif ?', options: [] } };
-if (sc === 'forgot-once') { if (a.includes('--resume')) fs.writeFileSync('result.json', JSON.stringify(ok)); }
+if (sc === 'long-summary-once') { fs.writeFileSync('result.json', JSON.stringify({ ...ok, summary: a.includes('--resume') ? 'court' : 'x'.repeat(6000) })); }
+else if (sc === 'forgot-once') { if (a.includes('--resume')) fs.writeFileSync('result.json', JSON.stringify(ok)); }
 else if (sc === 'complete') { fs.writeFileSync('result.json', JSON.stringify(ok)); }
 else if (sc === 'question') { fs.appendFileSync('events.jsonl', JSON.stringify(q) + '\\n'); }
 else if (sc === 'bad-event') { fs.appendFileSync('events.jsonl', '{"type":"inconnu"}\\n'); fs.writeFileSync('result.json', JSON.stringify(ok)); }

@@ -122,6 +122,13 @@ describe('ClaudeCodeAdapter', () => {
     expect(await setup({ FAKE_SCENARIO: 'nothing' }).adapter.start(t.req, t.sink)).toMatchObject({ kind: 'failed', code: 'NO_RESULT' });
   });
 
+  it('relance une fois quand result.json ne respecte pas le contrat (résumé trop long)', async () => {
+    const t = setup({ FAKE_SCENARIO: 'long-summary-once' });
+    expect(await t.adapter.start(t.req, t.sink)).toMatchObject({ kind: 'completed', result: { summary: 'court' } });
+    expect(readFileSync(join(t.workspaceDir, 'args.txt'), 'utf8')).toContain('--resume');
+    expect(buildPrompt({ step: 'analyse', guide: { version: null, digest: null } }, false)).toContain('3000 caractères');
+  });
+
   it('donne à l\'agent le chemin exact de chaque document dans context.json', async () => {
     const t = setup({ FAKE_SCENARIO: 'complete' });
     t.req.context.documents = [{ id: 'abcdef12-0000', originalName: '../cours.md', type: 'md', sha256: 'x' }, { id: 'zzzzzzzz-1', originalName: 'absent.md', type: 'md', sha256: 'y' }];
