@@ -115,6 +115,24 @@ describe('ClaudeCodeAdapter', () => {
     expect(await setup({ FAKE_SCENARIO: 'fail' }).adapter.start(t.req, t.sink)).toMatchObject({ kind: 'failed', code: 'AGENT_ERROR' });
   });
 
+  it('relance une fois dans la même session quand l\'agent oublie d\'écrire result.json', async () => {
+    const t = setup({ FAKE_SCENARIO: 'forgot-once' });
+    expect(await t.adapter.start(t.req, t.sink)).toMatchObject({ kind: 'completed', result: { summary: 'analyse faite' } });
+    expect(readFileSync(join(t.workspaceDir, 'args.txt'), 'utf8')).toContain('--resume');
+    expect(await setup({ FAKE_SCENARIO: 'nothing' }).adapter.start(t.req, t.sink)).toMatchObject({ kind: 'failed', code: 'NO_RESULT' });
+  });
+
+  it('donne à l\'agent le chemin exact de chaque document dans context.json', async () => {
+    const t = setup({ FAKE_SCENARIO: 'complete' });
+    t.req.context.documents = [{ id: 'abcdef12-0000', originalName: '../cours.md', type: 'md', sha256: 'x' }, { id: 'zzzzzzzz-1', originalName: 'absent.md', type: 'md', sha256: 'y' }];
+    await t.adapter.start(t.req, t.sink);
+    const ctx = JSON.parse(readFileSync(join(t.workspaceDir, 'context.json'), 'utf8'));
+    expect(ctx.context.documents[0].file).toBe('sources/abcdef12-cours.md');
+    expect(existsSync(join(t.workspaceDir, ctx.context.documents[0].file))).toBe(true);
+    expect(ctx.context.documents[1].file).toBeNull();
+    expect(buildPrompt({ step: 'analyse', guide: { version: null, digest: null } }, false)).toContain('chemin exact');
+  });
+
   it('ajoute la consigne de relais au prompt', () => {
     expect(buildPrompt({ step: 'generation', guide: { version: null, digest: null }, continuation: { previousAgent: 'Claude Code' } }, false)).toContain('RELAIS');
     expect(buildPrompt({ step: 'generation', guide: { version: null, digest: null } }, false)).not.toContain('RELAIS');

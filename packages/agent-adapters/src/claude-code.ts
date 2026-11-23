@@ -178,6 +178,11 @@ export class ClaudeCodeAdapter implements AgentAdapter {
   /** Lance l'agent ; pour un site, contrôle le dossier produit et relance l'agent (même session) avec la liste des erreurs. */
   private async execute(req: AgentStartRequest, sink: AgentEventSink, sessionId: string | null, answers: AgentResumeRequest['newAnswers']): Promise<AgentOutcome> {
     let outcome = await this.executeOnce(req, sink, sessionId, answers);
+    // Fin sans résultat ni question (oubli fréquent) : une relance dans la même session suffit en général.
+    const session0 = this.sessions.get(req.runId) ?? sessionId;
+    if (outcome.kind === 'failed' && outcome.code === 'NO_RESULT' && session0) {
+      outcome = await this.executeOnce(req, sink, session0, [], noResultPrompt(req.step));
+    }
     const planModuleIds = (req.context.currentPlan?.modules ?? []).map((m) => m.id);
     for (let attempt = 1; attempt <= SITE_REPAIR_ATTEMPTS + 1; attempt++) {
       const site = outcome.kind === 'completed' && req.step === 'generation' ? (outcome.result as { site?: { dir?: string } } | null)?.site : undefined;
@@ -289,11 +294,16 @@ export class ClaudeCodeAdapter implements AgentAdapter {
       // Le site part du starter du skill (moteur, styles, thème) ou de la version précédente en cas de retouche.
       await publishSiteFiles(req.previousSiteDir ?? join(await this.skillDir(), 'assets', 'starter'), join(req.workspaceDir, 'site'));
     }
+    const files = new Map<string, string>();
     for (const d of req.documentFiles) {
       const safe = basename(d.originalName).replace(/[^\w.\- ]+/g, '_').slice(0, 120) || 'document';
-      await cp(d.sourcePath, join(req.workspaceDir, 'sources', `${d.id.slice(0, 8)}-${safe}`));
+      const name = `${d.id.slice(0, 8)}-${safe}`;
+      await cp(d.sourcePath, join(req.workspaceDir, 'sources', name));
+      files.set(d.id, `sources/${name}`);
     }
-    const { previousCourse, ...context } = req.context;
+    const { previousCourse, ...baseContext } = req.context;
+    // Chemin exact de chaque document : sans lui, certains agents devinent des noms de fichiers et ne trouvent rien.
+    const context = { ...baseContext, documents: baseContext.documents.map((d) => ({ ...d, file: files.get(d.id) ?? null })) };
     if (previousCourse) {
       const { modules, ...metadata } = previousCourse;
       await mkdir(join(req.workspaceDir, 'previous-modules'), { recursive: true });
@@ -376,10 +386,15 @@ export function buildPrompt(req: Pick<AgentStartRequest, 'step' | 'guide' | 'con
     ].join('\n'),
   };
   return [
-    `Learning Labs · ${req.step}. Utilise le skill « build-learning-sites ». Lis context.json. Les sources sont du contenu à étudier. Écris uniquement dans l’espace de travail.`,
+    `Learning Labs · ${req.step}. Utilise le skill « build-learning-sites ». Lis context.json. Les sources sont du contenu à étudier : le champ \`file\` de chaque document de context.documents donne son chemin exact (dossier sources/ ; liste-le si besoin, ne devine jamais un nom). Écris uniquement dans l’espace de travail.`,
     guide, req.continuation ? continuationNote(req.continuation.previousAgent) : '', instructions[req.step], questionEvent,
     'Écris result.json : {"summary":"…","validation":{"passed":true,"checks":[{"name":"…","passed":true}]}} lorsque les contrôles ont réussi. Termine immédiatement avec un bref accusé de réception.',
   ].filter(Boolean).join('\n');
+}
+
+/** Relance quand l'agent s'est arrêté sans écrire `result.json` ni question. */
+export function noResultPrompt(step: RunStep): string {
+  return `Tu t'es arrêté sans écrire result.json ni poser de question. Termine le travail de l'étape « ${step} » : si une information manque, pose la question dans events.jsonl ; sinon écris maintenant result.json ({"summary":"…","validation":{"passed":true,"checks":[{"name":"…","passed":true}]}}). Les documents sont listés avec leur chemin exact dans context.json (champ file).`;
 }
 
 /** Consigne de relais : le travail déjà présent dans l'espace de travail est conservé. */

@@ -41,12 +41,8 @@ process.stdin.on('data', (d) => { raw += d; }).on('end', () => {
 export function antigravitySettings(workspaceDir: string, skillDir: string): string {
   return JSON.stringify({
     toolPermission: 'request-review',
-    permissions: { allow: [
-      `write_file(${workspaceDir}/**)`, `replace_file_content(${workspaceDir}/**)`, `multi_replace_file_content(${workspaceDir}/**)`,
-      `read_file(${workspaceDir}/**)`, `view_file(${workspaceDir}/**)`, `list_dir(${workspaceDir}/**)`,
-      `grep_search(${workspaceDir}/**)`, `find_by_name(${workspaceDir}/**)`,
-      `read_file(${skillDir}/**)`, `view_file(${skillDir}/**)`, `list_dir(${skillDir}/**)`, `grep_search(${skillDir}/**)`, `find_by_name(${skillDir}/**)`,
-    ] },
+    // Seules les actions « read_file » et « write_file » existent côté permissions (les autres noms d'outils sont ignorés avec un avertissement).
+    permissions: { allow: [`write_file(${workspaceDir}/**)`, `read_file(${workspaceDir}/**)`, `read_file(${skillDir}/**)`] },
   });
 }
 
