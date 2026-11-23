@@ -72,5 +72,5 @@ export const STEP_PROJECT_STATES: Record<RunStep, { working: ProjectState; succe
   revision: { working: 'generation', success: 'apercu_pret' },
 };
 
-export const PROVIDERS = ['codex', 'claude_code'] as const;
+export const PROVIDERS = ['codex', 'claude_code', 'antigravity'] as const;
 export type ProviderId = (typeof PROVIDERS)[number];

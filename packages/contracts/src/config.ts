@@ -31,6 +31,8 @@ const rawSchema = z.object({
   PEDAGOGY_GUIDE_VERSION: z.string().optional(),
   AGENT_RUN_AS_USER: z.string().default(''),
   CLAUDE_BIN: z.string().default('claude'),
+  ANTIGRAVITY_BIN: z.string().default('agy'),
+  AGENT_ENABLED_PROVIDERS: z.string().optional(),
   AGENT_TIMEOUT_MS: int(1_800_000, 1000),
   WORKSPACES_DIR: z.string().optional(),
   AGENT_SKILL_NAME: z.string().default('build-learning-sites'),
@@ -58,11 +60,14 @@ export type PlatformConfig = {
   maxDocumentsPerProject: number;
   worker: { pollMs: number; heartbeatMs: number; staleAfterMs: number };
   agentProvider: 'none' | (typeof PROVIDERS)[number];
+  /** Connecteurs réellement activés (le fournisseur par défaut y figure toujours). Chacun reste soumis à sa propre vérification de connexion. */
+  enabledProviders: (typeof PROVIDERS)[number][];
   guide: { path: string | null; version: string | null };
   agent: {
     /** Utilisateur système sous lequel l'agent est lancé (jamais root). Vide = utilisateur courant s'il n'est pas root. */
     runAsUser: string | null;
     claudeBin: string;
+    antigravityBin: string;
     timeoutMs: number;
   };
   /** Espaces de travail isolés par exécution (doit être accessible à l'utilisateur de l'agent). */
@@ -72,6 +77,16 @@ export type PlatformConfig = {
 };
 
 export class ConfigError extends Error {}
+
+function enabledProviders(primary: string, extra: string | undefined): (typeof PROVIDERS)[number][] {
+  const out = new Set<(typeof PROVIDERS)[number]>();
+  for (const name of [primary, ...csv(extra)]) {
+    if (name === 'none') continue;
+    if (!(PROVIDERS as readonly string[]).includes(name)) throw new ConfigError(`AGENT_ENABLED_PROVIDERS : fournisseur inconnu « ${name} »`);
+    out.add(name as (typeof PROVIDERS)[number]);
+  }
+  return [...out];
+}
 
 export function loadPlatformConfig(env: Record<string, string | undefined> = (globalThis as { process?: { env: Record<string, string | undefined> } }).process?.env ?? {}): PlatformConfig {
   const parsed = rawSchema.safeParse(env);
@@ -99,8 +114,9 @@ export function loadPlatformConfig(env: Record<string, string | undefined> = (gl
     maxDocumentsPerProject: r.MAX_DOCUMENTS_PER_PROJECT,
     worker: { pollMs: r.WORKER_POLL_MS, heartbeatMs: r.WORKER_HEARTBEAT_MS, staleAfterMs: r.RUN_STALE_AFTER_MS },
     agentProvider: r.AGENT_PROVIDER,
+    enabledProviders: enabledProviders(r.AGENT_PROVIDER, r.AGENT_ENABLED_PROVIDERS),
     guide: { path: r.PEDAGOGY_GUIDE_PATH || null, version: r.PEDAGOGY_GUIDE_VERSION || null },
-    agent: { runAsUser: r.AGENT_RUN_AS_USER.trim() || null, claudeBin: r.CLAUDE_BIN, timeoutMs: r.AGENT_TIMEOUT_MS },
+    agent: { runAsUser: r.AGENT_RUN_AS_USER.trim() || null, claudeBin: r.CLAUDE_BIN, antigravityBin: r.ANTIGRAVITY_BIN, timeoutMs: r.AGENT_TIMEOUT_MS },
     workspacesDir: r.WORKSPACES_DIR || `${r.DATA_DIR.replace(/\/+$/, '')}/workspaces`,
     skill: { name: r.AGENT_SKILL_NAME, source: r.AGENT_SKILL_SOURCE.trim() || null },
   };

@@ -1,6 +1,6 @@
 import type {
   ConnectorStatusDto, Course, DocumentDto, EventDto, HypothesisDto, PlanContent, PlanVersionDto, ProfileDto, ProfileInput,
-  ProjectDto, QuestionDto, RunDto, SettingsDto,
+  ProjectDto, ProviderId, QuestionDto, RunDto, SettingsDto,
 } from '@learning-labs/contracts';
 
 export class ApiError extends Error {
@@ -9,6 +9,17 @@ export class ApiError extends Error {
 
 /** Préfixe des appels API : suit le chemin de base de la construction (`/` ou `/learning/`). */
 export const API_BASE = `${import.meta.env.BASE_URL}api`;
+
+/** Connecteur d'agent choisi par l'utilisateur (navigateur seulement) ; absent = fournisseur par défaut du serveur. */
+export const preferredProvider = {
+  get(): ProviderId | undefined {
+    try { return (window.localStorage.getItem('ll-provider') as ProviderId | null) ?? undefined; } catch { return undefined; }
+  },
+  set(id: ProviderId | undefined) {
+    try { if (id) window.localStorage.setItem('ll-provider', id); else window.localStorage.removeItem('ll-provider'); } catch { /* stockage indisponible */ }
+  },
+};
+const withProvider = <T extends object>(body?: T) => ({ ...body, provider: preferredProvider.get() });
 
 async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
   const res = await fetch(`${API_BASE}${path}`, {
@@ -44,17 +55,17 @@ export const api = {
   creationSite: (id: string, siteId: string) =>
     request<SiteVersion>('GET', `/projects/${id}/creation/site/${siteId}`),
   reviseCreationSite: (id: string, runId: string, feedback: string) =>
-    request<Creation>('POST', `/projects/${id}/creation/site`, { runId, feedback }),
+    request<Creation>('POST', `/projects/${id}/creation/site`, withProvider({ runId, feedback })),
   approveCreationSite: (id: string, siteId: string) =>
     request<Creation>('POST', `/projects/${id}/creation/approve-site`, { siteId }),
   creation: (id: string) => request<Creation>('GET', `/projects/${id}/creation`),
-  startCreation: (id: string) => request<void>('POST', `/projects/${id}/creation/analyse`),
+  startCreation: (id: string) => request<void>('POST', `/projects/${id}/creation/analyse`, withProvider()),
   approveProfile: (id: string, runId: string, profileVersion: string | null, useExistingPlan = false) =>
-    request<Creation>('POST', `/projects/${id}/creation/approve-profile`, { runId, profileVersion, useExistingPlan }),
+    request<Creation>('POST', `/projects/${id}/creation/approve-profile`, withProvider({ runId, profileVersion, useExistingPlan })),
   reviseCreationPlan: (id: string, runId: string, feedback: string) =>
-    request<Creation>('POST', `/projects/${id}/creation/plan`, { runId, feedback }),
+    request<Creation>('POST', `/projects/${id}/creation/plan`, withProvider({ runId, feedback })),
   approveCreationPlan: (id: string, runId: string, planVersion: number) =>
-    request<Creation>('POST', `/projects/${id}/creation/approve-plan`, { runId, planVersion }),
+    request<Creation>('POST', `/projects/${id}/creation/approve-plan`, withProvider({ runId, planVersion })),
   projects: (archived = false) => request<{ projects: ProjectDto[] }>('GET', `/projects${archived ? '?archived=true' : ''}`).then((r) => r.projects),
   project: (id: string) => request<{ project: ProjectDto }>('GET', `/projects/${id}`).then((r) => r.project),
   createProject: (name: string, description: string) => request<{ project: ProjectDto }>('POST', '/projects', { name, description }).then((r) => r.project),

@@ -11,11 +11,11 @@ export type SkillInstallPlan = {
   targetDir: string;
 };
 
-/** Convention du dépôt `learning-site-skills` : `skills/<nom>/` ; Claude Code → ~/.claude/skills, Codex → ~/.codex/skills. */
+/** Convention du dépôt `learning-site-skills` : `skills/<nom>/` ; Claude Code → ~/.claude/skills, Codex → ~/.codex/skills, Antigravity → ~/.gemini/config/skills. */
 export function skillInstallPlan(provider: ProviderId, skillName: string, source: string, home = homedir()): SkillInstallPlan {
   if (!/^[a-z0-9][a-z0-9-]{0,63}$/.test(skillName)) throw new Error(`Nom de skill invalide : ${skillName}`);
   const url = new URL(source);
   if (url.protocol !== 'https:') throw new Error('La source du skill doit être une URL https');
-  const root = provider === 'claude_code' ? '.claude' : '.codex';
-  return { repoUrl: url.toString().replace(/\/$/, ''), repoSubdir: `skills/${skillName}`, targetDir: join(home, root, 'skills', skillName) };
+  const root = provider === 'claude_code' ? '.claude/skills' : provider === 'antigravity' ? '.gemini/config/skills' : '.codex/skills';
+  return { repoUrl: url.toString().replace(/\/$/, ''), repoSubdir: `skills/${skillName}`, targetDir: join(home, root, skillName) };
 }

@@ -191,7 +191,7 @@ describe('génération sans connecteur', () => {
   it('indique les connecteurs comme indisponibles', async () => {
     const { app } = await setup();
     const c = (await app.inject({ method: 'GET', url: '/api/connectors' })).json().connectors;
-    expect(c).toHaveLength(2);
+    expect(c).toHaveLength(3);
     expect(c.every((x: any) => x.available === false && x.reason === 'Connecteur non configuré')).toBe(true);
   });
 
@@ -285,6 +285,24 @@ describe('reprise et flux d\'événements', () => {
     expect(text).toContain('event: run.started');
     expect(text).toContain('event: run.failed');
     expect(text).toContain('event: end');
+  });
+});
+
+describe('choix du connecteur', () => {
+  it('lance la tâche avec le connecteur demandé, refuse un connecteur indisponible ou inconnu', async () => {
+    const claude = new ScriptedAdapter('claude_code', async () => { throw new Error('unused'); });
+    const agy = new ScriptedAdapter('antigravity', async () => { throw new Error('unused'); });
+    const { app, repos } = await setup({ AGENT_PROVIDER: 'claude_code', AGENT_ENABLED_PROVIDERS: 'antigravity' }, new AdapterRegistry([claude, agy]));
+    const project = await createProject(app);
+    const analyse = (payload?: unknown) => app.inject({ method: 'POST', url: `/api/projects/${project.id}/creation/analyse`, payload: payload as object });
+    expect((await analyse({ provider: 'nimporte' })).statusCode).toBe(400);
+    expect((await analyse({ provider: 'codex' })).statusCode).toBe(409);
+    const withAgy = await analyse({ provider: 'antigravity' });
+
+    expect(withAgy.json().run).toMatchObject({ provider: 'antigravity', step: 'analyse' });
+    expect(repos.runs.get(withAgy.json().run.id)?.provider).toBe('antigravity');
+    repos.runs.claimNext('test'); repos.runs.fail(withAgy.json().run.id, 'x', 'x');
+    expect((await analyse()).json().run.provider).toBe('claude_code');
   });
 });
 

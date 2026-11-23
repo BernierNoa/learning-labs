@@ -1,3 +1,6 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { memoryRepos, validResult } from './helpers';
 import { migrate, openDatabase, MIGRATIONS } from '../src';
@@ -8,6 +11,31 @@ describe('migrations', () => {
     expect(migrate(db)).toEqual(MIGRATIONS.map((m) => m.id));
     expect(migrate(db)).toEqual([]);
     expect(() => migrate(db, [{ id: MIGRATIONS[0]!.id, sql: 'SELECT 1' }])).toThrow(/modifiée/);
+  });
+});
+
+describe('migration 0007 (connecteur antigravity)', () => {
+  it('élargit le CHECK de runs.provider pour toutes les connexions, sans perdre les données', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'll-mig-'));
+    try {
+      const path = join(dir, 'db.sqlite');
+      const before = MIGRATIONS.slice(0, 6);
+      const first = openDatabase(path); migrate(first, before);
+      first.prepare("INSERT INTO users(id,external_id,email,display_name,created_at,last_seen_at) VALUES ('u','x','e','n','t','t')").run();
+      first.prepare("INSERT INTO projects(id,owner_id,name,created_at,updated_at) VALUES ('p','u','P','t','t')").run();
+      first.prepare("INSERT INTO runs (id, project_id, step, provider, created_at) VALUES ('r1','p','analyse','claude_code','t')").run();
+      const insert = (db: typeof first, id: string, provider: string) => db.prepare(
+        "INSERT INTO runs (id, project_id, step, provider, state, modifies_project, created_at) VALUES (?, 'p','plan',?,'reussie',0,'t')").run(id, provider);
+      expect(() => insert(first, 'x0', 'antigravity')).toThrow(/CHECK/);
+      const other = openDatabase(path); other.prepare('SELECT count(*) FROM runs').get();
+      const migrator = openDatabase(path);
+      expect(migrate(migrator)).toEqual(['0007_provider_antigravity']);
+      for (const [i, db] of [migrator, other, first].entries()) insert(db, `x${i + 1}`, 'antigravity');
+      expect(() => insert(migrator, 'bad', 'inconnu')).toThrow(/CHECK/);
+      expect(migrator.prepare('SELECT count(*) AS n FROM runs').get()).toEqual({ n: 4 });
+      expect(migrator.prepare('PRAGMA integrity_check').get()).toEqual({ integrity_check: 'ok' });
+      for (const db of [first, other, migrator]) db.close();
+    } finally { rmSync(dir, { recursive: true, force: true }); }
   });
 });
 

@@ -21,3 +21,4 @@ export class UnconfiguredAdapter implements AgentAdapter {
 
 export const createCodexAdapter = () => new UnconfiguredAdapter('codex', 'Codex');
 export const createClaudeCodeAdapter = () => new UnconfiguredAdapter('claude_code', 'Claude Code');
+export const createAntigravityAdapter = () => new UnconfiguredAdapter('antigravity', 'Antigravity (agy)');

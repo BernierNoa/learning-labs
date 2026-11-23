@@ -75,7 +75,8 @@ Voir `.env.example` (aucun secret). Principales :
 | `MAX_DOCUMENTS_PER_PROJECT` | `50` | documents par projet |
 | `WORKER_POLL_MS`, `WORKER_HEARTBEAT_MS`, `RUN_STALE_AFTER_MS` | `2000`, `5000`, `30000` | file de tâches |
 | `AGENT_RUN_AS_USER`, `CLAUDE_BIN`, `WORKSPACES_DIR`, `AGENT_TIMEOUT_MS` | —, `claude`, `$DATA_DIR/workspaces`, 30 min | lancement de Claude Code sous un utilisateur non-root |
-| `AGENT_PROVIDER` | `none` | `none`, `codex`, `claude_code` |
+| `AGENT_PROVIDER` | `none` | fournisseur par défaut : `none`, `codex`, `claude_code`, `antigravity` |
+| `AGENT_ENABLED_PROVIDERS`, `ANTIGRAVITY_BIN` | —, `agy` | connecteurs supplémentaires activés (ex. `antigravity`) et chemin de la CLI `agy` |
 | `AGENT_SKILL_NAME`, `AGENT_SKILL_SOURCE` | `build-learning-sites`, `https://github.com/BernierNoa/learning-site-skills` | skill à vérifier / télécharger par l'agent au lancement |
 | `PEDAGOGY_GUIDE_PATH`, `PEDAGOGY_GUIDE_VERSION` | — | guide pédagogique futur (seule l'empreinte/version est enregistrée) |
 
@@ -129,3 +130,11 @@ Usage actuel : **une seule personne**. En développement (`AUTH_MODE=dev`), tu e
 - Authentification multi-utilisateur réelle.
 
 Architecture : `docs/architecture.md`. Exemples de déploiement (non installés) : `deploy/`.
+
+## Utiliser Antigravity (`agy`) à la place de Claude Code
+
+Ajouter `AGENT_ENABLED_PROVIDERS=antigravity` (et `ANTIGRAVITY_BIN` si `agy` n'est pas dans le `PATH` de l'utilisateur de l'agent), puis redémarrer l'API et le worker (la migration 0007 élargit `runs.provider`). Le connecteur n'est disponible que si `agy` est installé **et connecté** pour `AGENT_RUN_AS_USER` : la disponibilité est testée avec `agy models`, qui échoue tant que l'utilisateur n'est pas connecté (se connecter en lançant `agy` sans argument). Quand au moins deux agents sont disponibles, la page « Créer mon parcours avec l'IA » propose un sélecteur « Agent IA » (choix mémorisé dans le navigateur) ; sinon le fournisseur par défaut est utilisé. Le choix est enregistré dans chaque tâche (`provider`).
+
+Le skill est cherché dans `~/.gemini/config/skills/build-learning-sites/` ; s'il manque, il est repris de `~/.claude/skills/` (ou `~/.codex/skills/`), sinon téléchargé depuis `AGENT_SKILL_SOURCE`.
+
+Confinement : `agy` n'a pas d'option pour limiter ses outils et les droits globaux de l'utilisateur s'appliquent aussi en mode non interactif. Chaque espace de travail reçoit donc un hook `PreToolUse` (`.agents/hooks.json`) qui n'autorise que lire et écrire des fichiers : écriture limitée à l'espace de travail (hors `.agents`), lecture en plus du dossier du skill ; shell, web, navigateur et sous-agents sont refusés. Voir `docs/architecture.md`.

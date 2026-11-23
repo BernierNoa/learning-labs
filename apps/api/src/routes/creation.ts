@@ -3,12 +3,15 @@ import { createReadStream } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import { extname, resolve, sep } from 'node:path';
 import { SITE_CONTENT_TYPES } from '@learning-labs/agent-adapters';
-import { courseSchema, planContentSchema, runResultSchema } from '@learning-labs/contracts';
+import { courseSchema, PROVIDERS, planContentSchema, runResultSchema } from '@learning-labs/contracts';
 import { transaction } from '@learning-labs/database';
 import { z } from 'zod';
 import { ownedProject, type Ctx } from '../app';
 import { ApiError } from '../errors';
 import { prepareRun, writableProject } from '../services';
+
+/** Connecteur choisi pour la tâche (facultatif : à défaut, fournisseur par défaut de la plateforme). */
+const providerField = z.enum(PROVIDERS).optional();
 
 function getCreation(ctx: Ctx, id: string) {
   const row = ctx.repos.db.prepare('SELECT * FROM learning_creation WHERE project_id = ?')
@@ -49,9 +52,10 @@ export function registerCreationRoutes(app: FastifyInstance, ctx: Ctx) {
     return getCreation(ctx, id);
   });
 
-  app.post<{ Params: { id: string } }>('/projects/:id/creation/analyse', async ({ user, params }) => {
+  app.post<{ Params: { id: string } }>('/projects/:id/creation/analyse', async ({ user, params, body }) => {
     const { id } = writableProject(ctx, user.id, params.id);
-    const prepared = await prepareRun(ctx, { step: 'analyse' });
+    const { provider } = z.object({ provider: providerField }).parse(body ?? {});
+    const prepared = await prepareRun(ctx, { step: 'analyse', provider });
     return transaction(db, () => {
       const current = getCreation(ctx, id);
       if (current.run?.step === 'analyse' && !['echouee', 'annulee'].includes(current.run.state)) return current;
@@ -65,8 +69,8 @@ export function registerCreationRoutes(app: FastifyInstance, ctx: Ctx) {
 
   app.post<{ Params: { id: string } }>('/projects/:id/creation/approve-profile', async ({ user, params, body }) => {
     const { id } = writableProject(ctx, user.id, params.id);
-    const input = z.object({ runId: z.string(), profileVersion: z.string().nullable(), useExistingPlan: z.boolean().default(false) }).parse(body);
-    const prepared = input.useExistingPlan ? null : await prepareRun(ctx, { step: 'plan' });
+    const input = z.object({ runId: z.string(), profileVersion: z.string().nullable(), useExistingPlan: z.boolean().default(false), provider: providerField }).parse(body);
+    const prepared = input.useExistingPlan ? null : await prepareRun(ctx, { step: 'plan', provider: input.provider });
     return transaction(db, () => {
       const current = getCreation(ctx, id);
       const analysis = requireCurrentRun(current, input.runId);
@@ -89,8 +93,8 @@ export function registerCreationRoutes(app: FastifyInstance, ctx: Ctx) {
 
   app.post<{ Params: { id: string } }>('/projects/:id/creation/plan', async ({ user, params, body }) => {
     const { id } = writableProject(ctx, user.id, params.id);
-    const input = z.object({ runId: z.string(), feedback: z.string().trim().max(5000).default('') }).parse(body);
-    const prepared = await prepareRun(ctx, { step: 'plan' });
+    const input = z.object({ runId: z.string(), feedback: z.string().trim().max(5000).default(''), provider: providerField }).parse(body);
+    const prepared = await prepareRun(ctx, { step: 'plan', provider: input.provider });
     return transaction(db, () => {
       const current = getCreation(ctx, id);
       const previous = requireCurrentRun(current, input.runId);
@@ -113,8 +117,8 @@ export function registerCreationRoutes(app: FastifyInstance, ctx: Ctx) {
 
   app.post<{ Params: { id: string } }>('/projects/:id/creation/approve-plan', async ({ user, params, body }) => {
     const { id } = writableProject(ctx, user.id, params.id);
-    const input = z.object({ runId: z.string(), planVersion: z.number().int().positive() }).parse(body);
-    const prepared = await prepareRun(ctx, { step: 'generation' });
+    const input = z.object({ runId: z.string(), planVersion: z.number().int().positive(), provider: providerField }).parse(body);
+    const prepared = await prepareRun(ctx, { step: 'generation', provider: input.provider });
     return transaction(db, () => {
       const current = getCreation(ctx, id);
       const previous = requireCurrentRun(current, input.runId);
@@ -144,8 +148,8 @@ export function registerCreationRoutes(app: FastifyInstance, ctx: Ctx) {
 
   app.post<{ Params: { id: string } }>('/projects/:id/creation/site', async ({ user, params, body }) => {
     const { id } = writableProject(ctx, user.id, params.id);
-    const input = z.object({ runId: z.string(), feedback: z.string().trim().max(5000).default('') }).parse(body);
-    const prepared = await prepareRun(ctx, { step: 'generation' });
+    const input = z.object({ runId: z.string(), feedback: z.string().trim().max(5000).default(''), provider: providerField }).parse(body);
+    const prepared = await prepareRun(ctx, { step: 'generation', provider: input.provider });
     return transaction(db, () => {
       const current = getCreation(ctx, id);
       const previous = requireCurrentRun(current, input.runId);

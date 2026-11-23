@@ -56,7 +56,7 @@ export function migrate(db: Db, migrations: readonly Migration[] = MIGRATIONS): 
       continue;
     }
     transaction(db, () => {
-      db.exec(m.sql);
+      if (m.apply) m.apply(db); else db.exec(m.sql);
       db.prepare('INSERT INTO schema_migrations (id, checksum, applied_at) VALUES (?, ?, ?)').run(m.id, checksum(m), new Date().toISOString());
     });
     newlyApplied.push(m.id);

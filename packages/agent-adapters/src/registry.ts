@@ -1,7 +1,8 @@
 import type { ProviderId } from '@learning-labs/contracts';
 import type { PlatformConfig } from '@learning-labs/contracts';
 import { ClaudeCodeAdapter } from './claude-code';
-import { createClaudeCodeAdapter, createCodexAdapter } from './unconfigured';
+import { AntigravityAdapter } from './antigravity';
+import { createAntigravityAdapter, createClaudeCodeAdapter, createCodexAdapter } from './unconfigured';
 import type { AgentAdapter } from './types';
 
 export class AdapterRegistry {
@@ -14,8 +15,9 @@ export class AdapterRegistry {
   async statuses() { return Promise.all(this.all().map((a) => a.checkAvailability())); }
 }
 
-/** Codex reste désactivé ; Claude Code n'est actif que si AGENT_PROVIDER=claude_code. */
+/** Codex reste désactivé ; Claude Code et Antigravity ne sont actifs que s'ils sont listés (AGENT_PROVIDER, AGENT_ENABLED_PROVIDERS). */
 export function createDefaultRegistry(cfg?: PlatformConfig): AdapterRegistry {
-  const claude = cfg && cfg.agentProvider === 'claude_code' ? new ClaudeCodeAdapter(cfg) : createClaudeCodeAdapter();
-  return new AdapterRegistry([createCodexAdapter(), claude]);
+  const claude = cfg?.enabledProviders.includes('claude_code') ? new ClaudeCodeAdapter(cfg) : createClaudeCodeAdapter();
+  const antigravity = cfg?.enabledProviders.includes('antigravity') ? new AntigravityAdapter(cfg) : createAntigravityAdapter();
+  return new AdapterRegistry([createCodexAdapter(), claude, antigravity]);
 }

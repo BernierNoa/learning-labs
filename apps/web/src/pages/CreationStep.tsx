@@ -6,6 +6,7 @@ import { ErrorBox, Field, Loading } from '../ui';
 import { PendingQuestions } from './LearnStep';
 import { PlanStep } from './PlanStep';
 import { CoursePreview } from './CoursePreview';
+import { ProviderPicker } from './ProviderPicker';
 
 export function CreationStep({ projectId, onChange }: { projectId: string; onChange: () => void }) {
   const { data, error, loading, reload, set } = useAsync(() => api.creation(projectId), [projectId]);
@@ -43,6 +44,7 @@ export function CreationStep({ projectId, onChange }: { projectId: string; onCha
 
   return <section className="stack">
     <h2>Créer mon parcours avec l’IA</h2>
+    <ProviderPicker disabled={running} />
     <ol className="progress-steps" aria-label="Étapes de création">
       <li aria-current={needsAnalysis ? 'step' : undefined} data-done={data.profileApproved || undefined}><span className="step-dot" aria-hidden="true">{data.profileApproved ? '✓' : 1}</span>Profil d’apprentissage</li>
       <li aria-current={editingPlan ? 'step' : undefined} data-done={data.planApproved || undefined}><span className="step-dot" aria-hidden="true">{data.planApproved ? '✓' : 2}</span>Plan pédagogique</li>

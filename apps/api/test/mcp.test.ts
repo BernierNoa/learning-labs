@@ -82,7 +82,7 @@ describe('outils MCP', () => {
     expect((await call(c, 'get_profile', { project_id: p.id })).json().declared.objective).toBe('Partiel');
     expect((await call(c, 'list_questions', { project_id: p.id })).json()).toHaveLength(1);
     expect((await call(c, 'get_plan', { project_id: p.id })).text).toBe('null');
-    expect((await call(c, 'connectors_status')).json()).toHaveLength(2);
+    expect((await call(c, 'connectors_status')).json()).toHaveLength(3);
     await c.close();
   });
 

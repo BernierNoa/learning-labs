@@ -4,7 +4,7 @@ import { access, chown, cp, mkdir, readFile, rm, stat, writeFile } from 'node:fs
 import { basename, dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { promisify } from 'node:util';
-import { ACTIVITY_TYPES, agentEventSchema, QUESTION_KINDS, CONNECTOR_NOT_CONFIGURED_MESSAGE, type AgentEvent, type ConnectorStatusDto, type PlatformConfig, type RunStep } from '@learning-labs/contracts';
+import { ACTIVITY_TYPES, agentEventSchema, QUESTION_KINDS, CONNECTOR_NOT_CONFIGURED_MESSAGE, type AgentEvent, type ConnectorStatusDto, type PlatformConfig, type ProviderId, type RunStep } from '@learning-labs/contracts';
 import { skillInstallPlan } from './skill';
 import { publishSiteFiles, validateSite } from './site-bundle';
 import type {
@@ -37,7 +37,7 @@ export type ClaudeCodeOptions = {
   pollMs?: number;
 };
 
-type Prepared = { user: SystemUser | null; env: NodeJS.ProcessEnv; home: string };
+export type Prepared = { user: SystemUser | null; env: NodeJS.ProcessEnv; home: string };
 
 const EVENTS_FILE = 'events.jsonl';
 const RESULT_FILE = 'result.json';
@@ -49,15 +49,49 @@ const RESULT_FILE = 'result.json';
  * dans un terminal : elle est écrite en événement, persistée, puis la tâche attend l'utilisateur.
  */
 export class ClaudeCodeAdapter implements AgentAdapter {
-  readonly id = 'claude_code' as const;
-  readonly label = 'Claude Code';
+  readonly id: ProviderId = 'claude_code';
+  readonly label: string = 'Claude Code';
   readonly supportedSteps = CLAUDE_SUPPORTED_STEPS;
   private children = new Map<string, ChildProcess>();
 
-  constructor(private cfg: PlatformConfig, private opts: ClaudeCodeOptions = {}) {}
+  // ----- Points d'extension des connecteurs en ligne de commande (Claude Code par défaut) -----
+
+  /** Exécutable de l'agent. */
+  protected get bin(): string { return this.cfg.agent.claudeBin; }
+  /** Dossiers où un skill déjà installé pour un autre agent peut être repris sans téléchargement. */
+  protected fallbackSkillDirs(_home: string, _skillName: string): string[] { return []; }
+  /** Retourne la raison d'indisponibilité, ou null si l'agent est utilisable et connecté. */
+  protected async loginProblem(p: Prepared): Promise<string | null> {
+    await this.run(['--version'], p);
+    // `auth status` sort avec un code non nul quand l'agent n'est pas connecté : on lit alors sa sortie.
+    const stdout = await this.run(['auth', 'status'], p).then((r) => r.stdout, (e: { stdout?: string }) => e.stdout ?? '');
+    const status = JSON.parse(stdout) as { loggedIn?: boolean };
+    return status.loggedIn ? null : `${this.label} n'est pas connecté pour ${p.user?.name ?? 'cet utilisateur'} (claude login requis)`;
+  }
+  /** Arguments de lancement non interactif. */
+  protected async cliArgs(_req: AgentStartRequest, prompt: string, sessionId: string | null): Promise<string[]> {
+    const tools = 'Read,Write,Edit,Glob,Grep,Skill';
+    const args = ['-p', prompt, '--output-format', 'stream-json', '--verbose', '--permission-mode', 'acceptEdits', '--tools', tools, '--allowedTools', tools];
+    if (sessionId) args.push('--resume', sessionId);
+    return args;
+  }
+  /** Interprète une ligne JSON de la sortie : identifiant de session et erreur éventuelle. */
+  protected parseLine(m: Record<string, unknown>): { sessionId?: string; error?: string } {
+    const out: { sessionId?: string; error?: string } = {};
+    if (typeof m.session_id === 'string' && (m.type === 'system' || m.type === 'result')) out.sessionId = m.session_id;
+    if (m.type === 'result' && m.is_error) out.error = String(m.result ?? 'erreur');
+    return out;
+  }
+  /** Fichiers propres à l'agent à déposer dans l'espace de travail avant le lancement. */
+  protected async prepareAgentFiles(_req: AgentStartRequest, _p: Prepared): Promise<void> { /* aucun */ }
+  /** Consigne ajoutée au prompt générique (spécificités de l'agent). */
+  protected readonly promptNotes: string = '';
+  protected readonly quotaPattern = /session limit|usage limit|rate limit reached/i;
+
+  constructor(protected cfg: PlatformConfig, protected opts: ClaudeCodeOptions = {}) {}
 
   /** Identité d'exécution : jamais root. */
-  private async prepare(): Promise<Prepared> {
+  protected async prepare(): Promise<Prepared> {
     const runAs = this.cfg.agent.runAsUser;
     const isRoot = process.getuid?.() === 0;
     let user: SystemUser | null = null;
@@ -70,7 +104,7 @@ export class ClaudeCodeAdapter implements AgentAdapter {
       throw new Error("Le worker tourne en root : définir AGENT_RUN_AS_USER (l'agent ne doit jamais être lancé en root)");
     }
     const home = user?.home ?? process.env.HOME ?? tmpdir();
-    const binDir = this.cfg.agent.claudeBin.includes('/') ? dirname(this.cfg.agent.claudeBin) : '';
+    const binDir = this.bin.includes('/') ? dirname(this.bin) : '';
     const env: NodeJS.ProcessEnv = {
       PATH: [binDir, join(home, '.local/bin'), '/usr/local/bin', '/usr/bin', '/bin'].filter(Boolean).join(':'),
       HOME: home, USER: user?.name ?? '', LANG: 'C.UTF-8', ...this.opts.extraEnv,
@@ -78,32 +112,35 @@ export class ClaudeCodeAdapter implements AgentAdapter {
     return { user, env, home: home };
   }
 
-  private run(args: string[], p: Prepared, cwd?: string) {
-    return exec(this.cfg.agent.claudeBin, args, { env: p.env, cwd, uid: p.user?.uid, gid: p.user?.gid, timeout: 20_000 });
+  protected run(args: string[], p: Prepared, cwd?: string) {
+    return exec(this.bin, args, { env: p.env, cwd, uid: p.user?.uid, gid: p.user?.gid, timeout: 20_000 });
   }
 
   async checkAvailability(): Promise<ConnectorStatusDto> {
     const base = { id: this.id, label: this.label };
-    if (this.cfg.agentProvider !== 'claude_code') return { ...base, available: false, reason: CONNECTOR_NOT_CONFIGURED_MESSAGE };
+    if (!this.cfg.enabledProviders.includes(this.id)) return { ...base, available: false, reason: CONNECTOR_NOT_CONFIGURED_MESSAGE };
     try {
       const p = await this.prepare();
-      await this.run(['--version'], p);
-      // `auth status` sort avec un code non nul quand l'agent n'est pas connecté : on lit alors sa sortie.
-      const stdout = await this.run(['auth', 'status'], p).then((r) => r.stdout, (e: { stdout?: string }) => e.stdout ?? '');
-      const status = JSON.parse(stdout) as { loggedIn?: boolean };
-      if (!status.loggedIn) return { ...base, available: false, reason: `Claude Code n'est pas connecté pour ${p.user?.name ?? 'cet utilisateur'} (claude login requis)` };
-      return { ...base, available: true, reason: null };
+      const problem = await this.loginProblem(p);
+      return problem ? { ...base, available: false, reason: problem } : { ...base, available: true, reason: null };
     } catch (err) {
-      return { ...base, available: false, reason: `Claude Code indisponible : ${(err as Error).message.split('\n')[0]}` };
+      return { ...base, available: false, reason: `${this.label} indisponible : ${(err as Error).message.split('\n')[0]}` };
     }
   }
 
   /** Vérifie la présence du skill ; sinon le télécharge depuis le dépôt configuré. */
   async ensureSkill(req: SkillCheckRequest): Promise<SkillCheckResult> {
     const p = await this.prepare();
-    const plan = skillInstallPlan('claude_code', req.skillName, req.source ?? 'https://invalid.invalid', p.home);
+    const plan = skillInstallPlan(this.id, req.skillName, req.source ?? 'https://invalid.invalid', p.home);
     const present = await access(join(plan.targetDir, 'SKILL.md'), constants.R_OK).then(() => true, () => false);
     if (present) return { present: true, installed: false };
+    for (const dir of this.fallbackSkillDirs(p.home, req.skillName)) {
+      if (!(await access(join(dir, 'SKILL.md'), constants.R_OK).then(() => true, () => false))) continue;
+      await mkdir(dirname(plan.targetDir), { recursive: true });
+      await cp(dir, plan.targetDir, { recursive: true });
+      if (p.user) await chownTree(plan.targetDir, p.user);
+      return { present: false, installed: true, detail: `copié depuis ${dir}` };
+    }
     if (!req.source) return { present: false, installed: false, detail: 'aucune source configurée' };
 
     const tmp = join(tmpdir(), `ll-skill-${process.pid}-${Date.now()}`);
@@ -159,20 +196,17 @@ export class ClaudeCodeAdapter implements AgentAdapter {
 
   async skillDir(): Promise<string> {
     const p = await this.prepare();
-    return skillInstallPlan('claude_code', this.cfg.skill.name, this.cfg.skill.source ?? 'https://invalid.invalid', p.home).targetDir;
+    return skillInstallPlan(this.id, this.cfg.skill.name, this.cfg.skill.source ?? 'https://invalid.invalid', p.home).targetDir;
   }
 
   private async executeOnce(req: AgentStartRequest, sink: AgentEventSink, sessionId: string | null, answers: AgentResumeRequest['newAnswers'], promptOverride?: string): Promise<AgentOutcome> {
     if (!CLAUDE_SUPPORTED_STEPS.includes(req.step)) {
-      return { kind: 'failed', code: 'STEP_NOT_SUPPORTED', message: `Étape « ${req.step} » non prise en charge par le connecteur Claude Code` };
+      return { kind: 'failed', code: 'STEP_NOT_SUPPORTED', message: `Étape « ${req.step} » non prise en charge par le connecteur ${this.label}` };
     }
     const p = await this.prepare();
     await this.prepareWorkspace(req, p, answers, promptOverride !== undefined);
 
-    const tools = 'Read,Write,Edit,Glob,Grep,Skill';
-    const args = ['-p', promptOverride ?? buildPrompt(req, sessionId !== null && answers.length > 0), '--output-format', 'stream-json', '--verbose',
-      '--permission-mode', 'acceptEdits', '--tools', tools, '--allowedTools', tools];
-    if (sessionId) args.push('--resume', sessionId);
+    const args = await this.cliArgs(req, promptOverride ?? [buildPrompt(req, sessionId !== null && answers.length > 0), this.promptNotes].filter(Boolean).join('\n'), sessionId);
 
     const eventsPath = join(req.workspaceDir, EVENTS_FILE);
     const resultPath = join(req.workspaceDir, RESULT_FILE);
@@ -180,7 +214,7 @@ export class ClaudeCodeAdapter implements AgentAdapter {
     if (!sessionId) await rm(eventsPath, { force: true });
     let offset = await stat(eventsPath).then((s) => s.size, () => 0);
 
-    const child = spawn(this.cfg.agent.claudeBin, args, { cwd: req.workspaceDir, env: p.env, uid: p.user?.uid, gid: p.user?.gid, stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawn(this.bin, args, { cwd: req.workspaceDir, env: p.env, uid: p.user?.uid, gid: p.user?.gid, stdio: ['ignore', 'pipe', 'pipe'] });
     this.children.set(req.runId, child);
 
     let stderr = ''; let buf = ''; let isError: string | null = null; let protocolError: string | null = null; let questions = 0;
@@ -192,9 +226,9 @@ export class ClaudeCodeAdapter implements AgentAdapter {
         const line = buf.slice(0, nl).trim(); buf = buf.slice(nl + 1);
         if (!line) continue;
         try {
-          const m = JSON.parse(line) as { type?: string; subtype?: string; session_id?: string; is_error?: boolean; result?: string };
-          if (m.session_id && (m.type === 'system' || m.type === 'result')) { this.sessions.set(req.runId, m.session_id); void sink.recordSession(m.session_id); }
-          if (m.type === 'result' && m.is_error) isError = String(m.result ?? 'erreur');
+          const parsed = this.parseLine(JSON.parse(line) as Record<string, unknown>);
+          if (parsed.sessionId) { this.sessions.set(req.runId, parsed.sessionId); void sink.recordSession(parsed.sessionId); }
+          if (parsed.error) isError = parsed.error;
         } catch { /* ligne non JSON : ignorée */ }
       }
     });
@@ -226,9 +260,9 @@ export class ClaudeCodeAdapter implements AgentAdapter {
 
     if (req.signal.aborted) return { kind: 'failed', code: 'CANCELLED', message: 'Exécution annulée' };
     if (isError === 'TIMEOUT') return { kind: 'failed', code: 'TIMEOUT', message: `Délai dépassé (${this.cfg.agent.timeoutMs} ms)` };
-    const processError = (isError ?? stderr.trim()) || `Claude Code a quitté avec le code ${code}`;
+    const processError = (isError ?? stderr.trim()) || `${this.label} a quitté avec le code ${code}`;
     const failed = code !== 0 || isError !== null;
-    const quotaExceeded = req.step === 'generation' && /session limit|usage limit|rate limit reached/i.test(processError);
+    const quotaExceeded = req.step === 'generation' && this.quotaPattern.test(processError);
     if (failed && (!quotaExceeded || questions > 0 || protocolError)) {
       return { kind: 'failed', code: 'AGENT_ERROR', message: processError };
     }
@@ -274,11 +308,12 @@ export class ClaudeCodeAdapter implements AgentAdapter {
       previousCourseFile: previousCourse ? 'previous-course.json' : undefined,
       newAnswers: answers.length ? answers : undefined,
     }));
+    await this.prepareAgentFiles(req, p);
     if (p.user) await chownTree(req.workspaceDir, p.user);
   }
 }
 
-async function chownTree(path: string, user: SystemUser): Promise<void> {
+export async function chownTree(path: string, user: SystemUser): Promise<void> {
   const { readdir } = await import('node:fs/promises');
   await chown(path, user.uid, user.gid);
   const s = await stat(path);
