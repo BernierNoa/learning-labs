@@ -36,7 +36,8 @@ console.log(JSON.stringify({ type: 'system', subtype: 'init', session_id: 'sess-
 fs.writeFileSync('args.txt', JSON.stringify(a));
 const ok = { summary: 'analyse faite', validation: { passed: true, checks: [{ name: 'lecture', passed: true }] }, artifacts: [] };
 const q = { type: 'question.requested', payload: { questionId: 'q1', kind: 'texte_libre', prompt: 'Objectif ?', options: [] } };
-if (sc === 'long-summary-once') { fs.writeFileSync('result.json', JSON.stringify({ ...ok, summary: a.includes('--resume') ? 'court' : 'x'.repeat(6000) })); }
+if (sc === 'bad-json-once') { if (a.includes('--resume')) fs.appendFileSync('events.jsonl', JSON.stringify(q) + '\\n'); else { fs.appendFileSync('events.jsonl', '{"type":"question.requested","payload":{"questionId":"q1"\\n'); fs.writeFileSync('result.json', JSON.stringify(ok)); } }
+else if (sc === 'long-summary-once') { fs.writeFileSync('result.json', JSON.stringify({ ...ok, summary: a.includes('--resume') ? 'court' : 'x'.repeat(6000) })); }
 else if (sc === 'forgot-once') { if (a.includes('--resume')) fs.writeFileSync('result.json', JSON.stringify(ok)); }
 else if (sc === 'complete') { fs.writeFileSync('result.json', JSON.stringify(ok)); }
 else if (sc === 'question') { fs.appendFileSync('events.jsonl', JSON.stringify(q) + '\\n'); }

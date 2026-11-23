@@ -122,6 +122,14 @@ describe('ClaudeCodeAdapter', () => {
     expect(await setup({ FAKE_SCENARIO: 'nothing' }).adapter.start(t.req, t.sink)).toMatchObject({ kind: 'failed', code: 'NO_RESULT' });
   });
 
+  it('relance l\'agent quand une ligne d\'événement est invalide et prend la correction ajoutée à la fin', async () => {
+    const t = setup({ FAKE_SCENARIO: 'bad-json-once' });
+    expect(await t.adapter.start(t.req, t.sink)).toMatchObject({ kind: 'awaiting_user' });
+    expect(readFileSync(join(t.workspaceDir, 'args.txt'), 'utf8')).toContain('--resume');
+    expect(t.events.map((e) => e.type)).toEqual(['question.requested']);
+    expect(buildPrompt({ step: 'plan', guide: { version: null, digest: null } }, false)).toContain('UNE seule ligne');
+  });
+
   it('relance une fois quand result.json ne respecte pas le contrat (résumé trop long)', async () => {
     const t = setup({ FAKE_SCENARIO: 'long-summary-once' });
     expect(await t.adapter.start(t.req, t.sink)).toMatchObject({ kind: 'completed', result: { summary: 'court' } });

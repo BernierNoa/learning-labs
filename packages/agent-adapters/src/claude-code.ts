@@ -183,6 +183,11 @@ export class ClaudeCodeAdapter implements AgentAdapter {
     if (outcome.kind === 'failed' && outcome.code === 'NO_RESULT' && session0) {
       outcome = await this.executeOnce(req, sink, session0, [], noResultPrompt(req.step));
     }
+    // Ligne d'événement invalide (JSON mal formé, schéma non respecté) : l'agent la corrige dans la même session, en l'ajoutant à la fin du fichier.
+    const session2 = this.sessions.get(req.runId) ?? sessionId;
+    if (outcome.kind === 'failed' && outcome.code === 'PROTOCOL_ERROR' && outcome.message.startsWith('événement invalide') && session2) {
+      outcome = await this.executeOnce(req, sink, session2, [], eventRepairPrompt(outcome.message));
+    }
     // Résultat non conforme au contrat (ex. résumé trop long) : une correction dans la même session évite d'échouer pour un détail de forme.
     const session1 = this.sessions.get(req.runId) ?? sessionId;
     if (outcome.kind === 'completed' && session1) {
@@ -374,6 +379,7 @@ export function buildPrompt(req: Pick<AgentStartRequest, 'step' | 'guide' | 'con
     return 'Reprends le même travail avec newAnswers dans context.json. Ne repose pas les questions traitées. Réutilise le protocole de sortie précédent.';
   }
   const questionEvent = [
+    'Format d\'events.jsonl : chaque ligne est un JSON COMPLET sur UNE seule ligne (guillemets et retours à la ligne échappés dans les chaînes, accolades équilibrées) ; relis la ligne écrite pour vérifier qu\'elle est valide.',
     'Ne pose JAMAIS de question dans la conversation. Si une réponse est nécessaire, écris une ligne JSON par question dans events.jsonl et arrête-toi sans result.json.',
     `{"type":"question.requested","payload":{"questionId":"${req.runId ?? 'q'}-1","kind":"…","prompt":"…","options":[]}}. Types : ${QUESTION_KINDS.join('|')}. Au moins deux options {id,label} pour un choix.`,
   ].join('\n');
@@ -398,6 +404,15 @@ export function buildPrompt(req: Pick<AgentStartRequest, 'step' | 'guide' | 'con
     guide, req.continuation ? continuationNote(req.continuation.previousAgent) : '', instructions[req.step], questionEvent,
     'Écris result.json : {"summary":"…","validation":{"passed":true,"checks":[{"name":"…","passed":true}]}} lorsque les contrôles ont réussi (summary : 3000 caractères au maximum, le détail va dans les questions ou le plan). Termine immédiatement avec un bref accusé de réception.',
   ].filter(Boolean).join('\n');
+}
+
+/** Relance quand une ligne d'`events.jsonl` est invalide. Les lignes déjà prises en compte ne sont pas relues : la correction s'ajoute à la fin. */
+export function eventRepairPrompt(error: string): string {
+  return [
+    `Une ligne d'events.jsonl a été refusée par la plateforme : ${error.slice(0, 400)}`,
+    "AJOUTE à la fin d'events.jsonl une nouvelle ligne corrigée du même événement (n'efface ni ne modifie les lignes existantes) : un JSON complet sur UNE seule ligne, guillemets et retours à la ligne échappés dans les chaînes, accolades équilibrées.",
+    'Puis réécris result.json. Termine par un bref accusé de réception.',
+  ].join('\n');
 }
 
 /** Relance quand `result.json` ne respecte pas le contrat de la plateforme. */
