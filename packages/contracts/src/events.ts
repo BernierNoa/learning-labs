@@ -66,7 +66,7 @@ export type AgentEvent = z.infer<typeof agentEventSchema>;
 export const AGENT_EVENT_TYPES = agentEventSchema.options.map((o) => o.shape.type.value);
 
 /** Événements de plateforme (jamais émis par un agent). */
-export const PLATFORM_EVENT_TYPES = ['run.queued', 'run.started', 'run.skill_checked', 'run.awaiting_user', 'run.resumed', 'run.succeeded', 'run.cancelled', 'run.interrupted'] as const;
+export const PLATFORM_EVENT_TYPES = ['run.queued', 'run.started', 'run.skill_checked', 'run.awaiting_user', 'run.resumed', 'run.succeeded', 'run.cancelled', 'run.interrupted', 'run.progress', 'run.provider_switched'] as const;
 export const platformEventSchema = z.object({
   type: z.enum(PLATFORM_EVENT_TYPES),
   payload: z.record(z.unknown()).default({}),

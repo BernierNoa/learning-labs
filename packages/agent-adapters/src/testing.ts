@@ -44,6 +44,10 @@ else if (sc === 'quota') {
   console.log(JSON.stringify({type:'result',is_error:true,result:"You've hit your session limit"}));
   process.exit(1);
 }
+else if (sc === 'quota-nothing') {
+  console.log(JSON.stringify({type:'result',is_error:true,result:"You've hit your usage limit"}));
+  process.exit(1);
+}
 else if (sc === 'fail') { console.error('boum'); process.exit(3); }
 else if (sc === 'hang') { setInterval(() => {}, 1000); return; }
 else if (sc === 'nothing') { }

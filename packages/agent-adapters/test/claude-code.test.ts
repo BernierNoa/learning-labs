@@ -109,7 +109,15 @@ describe('ClaudeCodeAdapter', () => {
   it('récupère le résultat écrit avant la limite de quota lors de la génération', async () => {
     const t = setup({ FAKE_SCENARIO: 'quota' });
     expect(await t.adapter.start({ ...t.req, step: 'generation' }, t.sink)).toMatchObject({ kind: 'completed' });
-    expect(await t.adapter.start(t.req, t.sink)).toMatchObject({ kind: 'failed', code: 'AGENT_ERROR' });
+    expect(await t.adapter.start(t.req, t.sink)).toMatchObject({ kind: 'failed', code: 'QUOTA_EXCEEDED' });
+    const empty = setup({ FAKE_SCENARIO: 'quota-nothing' });
+    expect(await empty.adapter.start({ ...empty.req, step: 'generation' }, empty.sink)).toMatchObject({ kind: 'failed', code: 'QUOTA_EXCEEDED' });
+    expect(await setup({ FAKE_SCENARIO: 'fail' }).adapter.start(t.req, t.sink)).toMatchObject({ kind: 'failed', code: 'AGENT_ERROR' });
+  });
+
+  it('ajoute la consigne de relais au prompt', () => {
+    expect(buildPrompt({ step: 'generation', guide: { version: null, digest: null }, continuation: { previousAgent: 'Claude Code' } }, false)).toContain('RELAIS');
+    expect(buildPrompt({ step: 'generation', guide: { version: null, digest: null } }, false)).not.toContain('RELAIS');
   });
 
   it('refuse explicitement une étape non prise en charge, sans lancer l\'agent', async () => {

@@ -25,8 +25,12 @@ function getCreation(ctx: Ctx, id: string) {
   const site = planApproved && run?.state === 'reussie' && run.step === 'generation'
     ? ctx.repos.siteVersions.forRun(run.id)
     : null;
+  const progress = run?.step === 'generation' ? ctx.repos.events.latest(run.id, 'run.progress')?.payload as { done: number; total: number; current: string | null } | undefined : undefined;
+  const handover = run ? ctx.repos.events.latest(run.id, 'run.provider_switched')?.payload as { from: string; to: string } | undefined : undefined;
   return {
     run,
+    progress: run?.state === 'active' ? progress ?? null : null,
+    handover: handover ?? null,
     profileVersion: profile.updatedAt,
     profileApproved,
     planVersion: plan?.version ?? null,

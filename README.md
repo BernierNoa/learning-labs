@@ -76,6 +76,7 @@ Voir `.env.example` (aucun secret). Principales :
 | `WORKER_POLL_MS`, `WORKER_HEARTBEAT_MS`, `RUN_STALE_AFTER_MS` | `2000`, `5000`, `30000` | file de tâches |
 | `AGENT_RUN_AS_USER`, `CLAUDE_BIN`, `WORKSPACES_DIR`, `AGENT_TIMEOUT_MS` | —, `claude`, `$DATA_DIR/workspaces`, 30 min | lancement de Claude Code sous un utilisateur non-root |
 | `AGENT_PROVIDER` | `none` | fournisseur par défaut : `none`, `codex`, `claude_code`, `antigravity` |
+| `AGENT_FALLBACK` | `1` | `1`/`0` : relais automatique vers un autre agent disponible quand le quota de l'agent est atteint |
 | `AGENT_ENABLED_PROVIDERS`, `ANTIGRAVITY_BIN` | —, `agy` | connecteurs supplémentaires activés (ex. `antigravity`) et chemin de la CLI `agy` |
 | `AGENT_SKILL_NAME`, `AGENT_SKILL_SOURCE` | `build-learning-sites`, `https://github.com/BernierNoa/learning-site-skills` | skill à vérifier / télécharger par l'agent au lancement |
 | `PEDAGOGY_GUIDE_PATH`, `PEDAGOGY_GUIDE_VERSION` | — | guide pédagogique futur (seule l'empreinte/version est enregistrée) |

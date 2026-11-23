@@ -38,6 +38,10 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
 
 export type Creation = {
   run: RunDto | null;
+  /** Génération en cours : modules déjà écrits par l'agent. */
+  progress: { done: number; total: number; current: string | null } | null;
+  /** Relais vers un autre agent après un quota atteint. */
+  handover: { from: string; to: string } | null;
   profileVersion: string | null;
   profileApproved: boolean;
   planVersion: number | null;

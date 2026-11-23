@@ -33,6 +33,7 @@ const rawSchema = z.object({
   CLAUDE_BIN: z.string().default('claude'),
   ANTIGRAVITY_BIN: z.string().default('agy'),
   AGENT_ENABLED_PROVIDERS: z.string().optional(),
+  AGENT_FALLBACK: z.enum(['0', '1', 'true', 'false']).default('1'),
   AGENT_TIMEOUT_MS: int(1_800_000, 1000),
   WORKSPACES_DIR: z.string().optional(),
   AGENT_SKILL_NAME: z.string().default('build-learning-sites'),
@@ -68,6 +69,8 @@ export type PlatformConfig = {
     runAsUser: string | null;
     claudeBin: string;
     antigravityBin: string;
+    /** Quota atteint : la tâche est poursuivie par un autre agent disponible. */
+    fallback: boolean;
     timeoutMs: number;
   };
   /** Espaces de travail isolés par exécution (doit être accessible à l'utilisateur de l'agent). */
@@ -116,7 +119,7 @@ export function loadPlatformConfig(env: Record<string, string | undefined> = (gl
     agentProvider: r.AGENT_PROVIDER,
     enabledProviders: enabledProviders(r.AGENT_PROVIDER, r.AGENT_ENABLED_PROVIDERS),
     guide: { path: r.PEDAGOGY_GUIDE_PATH || null, version: r.PEDAGOGY_GUIDE_VERSION || null },
-    agent: { runAsUser: r.AGENT_RUN_AS_USER.trim() || null, claudeBin: r.CLAUDE_BIN, antigravityBin: r.ANTIGRAVITY_BIN, timeoutMs: r.AGENT_TIMEOUT_MS },
+    agent: { runAsUser: r.AGENT_RUN_AS_USER.trim() || null, claudeBin: r.CLAUDE_BIN, antigravityBin: r.ANTIGRAVITY_BIN, fallback: r.AGENT_FALLBACK === '1' || r.AGENT_FALLBACK === 'true', timeoutMs: r.AGENT_TIMEOUT_MS },
     workspacesDir: r.WORKSPACES_DIR || `${r.DATA_DIR.replace(/\/+$/, '')}/workspaces`,
     skill: { name: r.AGENT_SKILL_NAME, source: r.AGENT_SKILL_SOURCE.trim() || null },
   };

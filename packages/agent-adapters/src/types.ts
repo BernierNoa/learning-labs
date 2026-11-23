@@ -28,6 +28,8 @@ export type AgentStartRequest = {
   guide: GuideRef;
   /** Génération : dossier de la version précédente du site, à reprendre pour une retouche. */
   previousSiteDir?: string;
+  /** Relais : un autre agent a déjà travaillé dans cet espace de travail (quota atteint) ; il faut poursuivre, pas recommencer. */
+  continuation?: { previousAgent: string };
   signal: AbortSignal;
 };
 

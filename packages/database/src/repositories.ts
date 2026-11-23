@@ -320,6 +320,11 @@ export function createRepositories(db: Db) {
       };
       return transaction(db, exec);
     },
+    /** Dernier événement d'un type donné pour une exécution. */
+    latest(runId: string, type: string): EventDto | undefined {
+      const r = one(db, 'SELECT * FROM run_events WHERE run_id = ? AND type = ? ORDER BY seq DESC LIMIT 1', runId, type);
+      return r ? eventDto(r) : undefined;
+    },
     list(runId: string, afterSeq = 0, limit = 500): EventDto[] {
       return q(db, 'SELECT * FROM run_events WHERE run_id = ? AND seq > ? ORDER BY seq LIMIT ?', runId, afterSeq, limit).map(eventDto);
     },
@@ -371,6 +376,17 @@ export function createRepositories(db: Db) {
     heartbeat(id: string, workerId: string): boolean {
       const r = run(db, `UPDATE runs SET heartbeat_at = ? WHERE id = ? AND claimed_by = ? AND state = 'active'`, now(), id, workerId);
       return Number(r.changes) === 1;
+    },
+
+    /** Relais vers un autre agent (quota atteint) : la tâche reste active, la session de l'ancien agent est oubliée. */
+    switchProvider(id: string, to: ProviderId, reason: string): RunDto {
+      return transaction(db, () => {
+        const r = getRunRow(id);
+        if (!r) throw new DomainError('NOT_FOUND', 'Exécution introuvable');
+        run(db, 'UPDATE runs SET provider = ?, external_session_id = NULL WHERE id = ?', to, id);
+        events.append(id, 'run.provider_switched', { from: r.provider, to, reason: reason.slice(0, 500) });
+        return runDto(getRunRow(id)!);
+      });
     },
 
     cancelRequested(id: string): boolean { return !!getRunRow(id)?.cancel_requested_at; },

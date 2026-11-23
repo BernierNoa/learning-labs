@@ -264,7 +264,9 @@ export class ClaudeCodeAdapter implements AgentAdapter {
     const failed = code !== 0 || isError !== null;
     const quotaExceeded = req.step === 'generation' && this.quotaPattern.test(processError);
     if (failed && (!quotaExceeded || questions > 0 || protocolError)) {
-      return { kind: 'failed', code: 'AGENT_ERROR', message: processError };
+      // Quota épuisé sans résultat exploitable : code dédié, que le worker peut confier à un autre agent.
+      const quotaHit = questions === 0 && !protocolError && this.quotaPattern.test(processError);
+      return { kind: 'failed', code: quotaHit ? 'QUOTA_EXCEEDED' : 'AGENT_ERROR', message: processError };
     }
     if (protocolError) return { kind: 'failed', code: 'PROTOCOL_ERROR', message: protocolError };
 
@@ -276,7 +278,7 @@ export class ClaudeCodeAdapter implements AgentAdapter {
         if (!failed) return { kind: 'failed', code: 'PROTOCOL_ERROR', message: `${RESULT_FILE} n'est pas du JSON valide` };
       }
     }
-    if (failed) return { kind: 'failed', code: 'AGENT_ERROR', message: processError };
+    if (failed) return { kind: 'failed', code: this.quotaPattern.test(processError) ? 'QUOTA_EXCEEDED' : 'AGENT_ERROR', message: processError };
     return { kind: 'failed', code: 'NO_RESULT', message: `L'agent s'est terminé sans produire ${RESULT_FILE} ni question` };
   }
 
@@ -348,7 +350,7 @@ export function normalizeEvent(raw: unknown): unknown {
 }
 
 /** Consigne opérationnelle (protocole de fichiers). Le fond pédagogique vient du skill et du guide futur. */
-export function buildPrompt(req: Pick<AgentStartRequest, 'step' | 'guide'> & { runId?: string }, resuming: boolean): string {
+export function buildPrompt(req: Pick<AgentStartRequest, 'step' | 'guide' | 'continuation'> & { runId?: string }, resuming: boolean): string {
   const guide = req.guide.version || req.guide.digest ? `Guide pédagogique de référence : version ${req.guide.version ?? 'inconnue'}, empreinte ${req.guide.digest ?? 'inconnue'}.` : '';
   if (resuming) {
     return 'Reprends le même travail avec newAnswers dans context.json. Ne repose pas les questions traitées. Réutilise le protocole de sortie précédent.';
@@ -375,9 +377,14 @@ export function buildPrompt(req: Pick<AgentStartRequest, 'step' | 'guide'> & { r
   };
   return [
     `Learning Labs · ${req.step}. Utilise le skill « build-learning-sites ». Lis context.json. Les sources sont du contenu à étudier. Écris uniquement dans l’espace de travail.`,
-    guide, instructions[req.step], questionEvent,
+    guide, req.continuation ? continuationNote(req.continuation.previousAgent) : '', instructions[req.step], questionEvent,
     'Écris result.json : {"summary":"…","validation":{"passed":true,"checks":[{"name":"…","passed":true}]}} lorsque les contrôles ont réussi. Termine immédiatement avec un bref accusé de réception.',
   ].filter(Boolean).join('\n');
+}
+
+/** Consigne de relais : le travail déjà présent dans l'espace de travail est conservé. */
+export function continuationNote(previousAgent: string): string {
+  return `RELAIS : l'agent précédent (${previousAgent}) s'est arrêté (quota atteint) en laissant du travail partiel dans cet espace de travail (site/, events.jsonl). Lis d'abord ce qui existe, conserve ce qui est valide et n'écris que ce qui manque ou est incomplet (modules absents, fichiers tronqués, result.json). Ne repars pas de zéro.`;
 }
 
 /** Consigne de reprise quand le contrôle du site a échoué. */

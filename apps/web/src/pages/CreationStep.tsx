@@ -8,6 +8,8 @@ import { PlanStep } from './PlanStep';
 import { CoursePreview } from './CoursePreview';
 import { ProviderPicker } from './ProviderPicker';
 
+const AGENT_LABELS: Record<string, string> = { claude_code: 'Claude Code', antigravity: 'Antigravity (agy)', codex: 'Codex' };
+
 export function CreationStep({ projectId, onChange }: { projectId: string; onChange: () => void }) {
   const { data, error, loading, reload, set } = useAsync(() => api.creation(projectId), [projectId]);
   const [busy, setBusy] = useState(false);
@@ -59,7 +61,12 @@ export function CreationStep({ projectId, onChange }: { projectId: string; onCha
       </button></div>
     </> : null}
     {run?.state === 'en_attente' && <p role="status" className="status-line">Tâche dans la file d’attente…</p>}
+    {data.handover && running && <div className="alert" role="status">Le quota de l’agent précédent est atteint : la tâche continue avec <strong>{AGENT_LABELS[data.handover.to] ?? data.handover.to}</strong>, sans repartir de zéro.</div>}
     {run?.state === 'active' && <p role="status" className="status-line status-line--busy">{run.step === 'analyse' ? 'L’IA analyse ton profil…' : run.step === 'generation' ? 'L’IA construit ton site d’apprentissage…' : 'L’IA prépare ton plan pédagogique…'}</p>}
+    {run?.state === 'active' && data.progress && <div>
+      <progress max={data.progress.total} value={data.progress.done} aria-label="Avancement de la génération" style={{ width: '100%' }} />
+      <p className="muted small">{data.progress.done} module{data.progress.done > 1 ? 's' : ''} sur {data.progress.total} écrit{data.progress.done > 1 ? 's' : ''}{data.progress.current ? ` · en cours : ${data.progress.current}` : ' · contrôle final en cours'}</p>
+    </div>}
     {run?.state === 'attente_utilisateur' && <PendingQuestions projectId={projectId} runId={run.id} onChange={reload} />}
     {running && run && <div><button className="btn secondary" disabled={busy} onClick={() => act(() => api.cancelRun(projectId, run.id))}>Annuler la tâche</button></div>}
     {needsAnalysis && run?.step === 'analyse' && run.state === 'reussie' && <>

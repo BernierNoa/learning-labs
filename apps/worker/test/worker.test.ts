@@ -6,7 +6,8 @@ import { AdapterRegistry, createDefaultRegistry, type AgentOutcome } from '@lear
 import { ScriptedAdapter } from '@learning-labs/agent-adapters/testing';
 import { loadPlatformConfig } from '@learning-labs/contracts';
 import { createRepositories, migrate, openDatabase } from '@learning-labs/database';
-import { tick } from '../src/worker';
+import { tick, siteProgress } from '../src/worker';
+import { mkdirSync, writeFileSync } from 'node:fs';
 
 const dirs: string[] = [];
 afterEach(() => { for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }); });
@@ -22,7 +23,88 @@ function setup(script?: ConstructorParameters<typeof ScriptedAdapter>[1]) {
   const deps = { config, repos, adapters, workerId: 'w-test' };
   return { repos, user, project, deps };
 }
+function setupTwo(first: ConstructorParameters<typeof ScriptedAdapter>[1], second: ConstructorParameters<typeof ScriptedAdapter>[1], env: Record<string, string> = {}) {
+  const dataDir = mkdtempSync(join(tmpdir(), 'll-worker-')); dirs.push(dataDir);
+  const config = loadPlatformConfig({ NODE_ENV: 'test', DATA_DIR: dataDir, WORKER_HEARTBEAT_MS: '50', RUN_STALE_AFTER_MS: '1000', AGENT_PROVIDER: 'claude_code', AGENT_ENABLED_PROVIDERS: 'antigravity', ...env });
+  const db = openDatabase(':memory:'); migrate(db);
+  const repos = createRepositories(db);
+  const user = repos.users.upsert('t:u', 'u@t', 'U');
+  const project = repos.projects.create(user.id, 'P', '');
+  const a = new ScriptedAdapter('claude_code', first); const b = new ScriptedAdapter('antigravity', second);
+  return { repos, project, a, b, deps: { config, repos, adapters: new AdapterRegistry([a, b]), workerId: 'w-test' } };
+}
 const ok = { summary: 'ok', validation: { passed: true, checks: [{ name: 'c', passed: true }] } };
+
+describe('relais entre agents (quota)', () => {
+  const quota = async (): Promise<AgentOutcome> => ({ kind: 'failed', code: 'QUOTA_EXCEEDED', message: 'usage limit' });
+
+  it('confie la tâche à l\'autre agent disponible, avec la consigne de relais, et enregistre le changement', async () => {
+    const seen: (string | undefined)[] = [];
+    const t = setupTwo(quota, async (req) => { seen.push(req.continuation?.previousAgent); return { kind: 'completed', result: ok }; });
+    const r = t.repos.runs.enqueue({ projectId: t.project.id, step: 'analyse', provider: 'claude_code' });
+    await tick(t.deps);
+    expect(t.repos.runs.get(r.id)).toMatchObject({ state: 'reussie', provider: 'antigravity' });
+    expect(seen).toEqual(['Scripted (tests)']);
+    expect(t.repos.events.latest(r.id, 'run.provider_switched')?.payload).toMatchObject({ from: 'claude_code', to: 'antigravity', reason: 'usage limit' });
+  });
+
+  it('échoue avec le message de quota quand aucun autre agent n\'est disponible ou si le relais est désactivé', async () => {
+    const t = setupTwo(quota, async () => ({ kind: 'completed', result: ok }), { AGENT_FALLBACK: '0' });
+    const r = t.repos.runs.enqueue({ projectId: t.project.id, step: 'analyse', provider: 'claude_code' });
+    await tick(t.deps);
+    expect(t.repos.runs.get(r.id)).toMatchObject({ state: 'echouee', provider: 'claude_code' });
+    expect(t.repos.runs.get(r.id)?.error).toContain('QUOTA_EXCEEDED');
+    const alone = setupTwo(quota, quota, { AGENT_ENABLED_PROVIDERS: '' });
+    const r2 = alone.repos.runs.enqueue({ projectId: alone.project.id, step: 'analyse', provider: 'claude_code' });
+    await tick(alone.deps);
+    expect(alone.repos.runs.get(r2.id)?.state).toBe('echouee');
+  });
+
+  it('ne boucle pas quand les deux agents sont à court de quota', async () => {
+    const t = setupTwo(quota, quota);
+    const r = t.repos.runs.enqueue({ projectId: t.project.id, step: 'analyse', provider: 'claude_code' });
+    await tick(t.deps);
+    expect(t.repos.runs.get(r.id)).toMatchObject({ state: 'echouee', provider: 'antigravity' });
+    expect(t.repos.events.list(r.id).filter((e) => e.type === 'run.provider_switched')).toHaveLength(1);
+  });
+
+  it('ne relaie pas une autre erreur', async () => {
+    const t = setupTwo(async () => ({ kind: 'failed', code: 'AGENT_ERROR', message: 'boum' }), async () => ({ kind: 'completed', result: ok }));
+    const r = t.repos.runs.enqueue({ projectId: t.project.id, step: 'analyse', provider: 'claude_code' });
+    await tick(t.deps);
+    expect(t.repos.runs.get(r.id)).toMatchObject({ state: 'echouee', provider: 'claude_code' });
+  });
+});
+
+describe('progression de la génération', () => {
+  it('compte les modules déjà écrits, dans l\'ordre du plan', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'll-prog-')); dirs.push(dir);
+    const plan = { modules: ['a', 'b', 'c'].map((id) => ({ id, title: `Module ${id}`, objective: '', prerequisites: [], sources: [], activities: [] })) };
+    expect(await siteProgress(dir, plan)).toEqual({ done: 0, total: 3, current: 'Module a' });
+    mkdirSync(join(dir, 'site', 'modules'), { recursive: true });
+    writeFileSync(join(dir, 'site', 'modules', '01-a.json'), '{}'); writeFileSync(join(dir, 'site', 'modules', '02-b.json'), '{}');
+    expect(await siteProgress(dir, plan)).toEqual({ done: 2, total: 3, current: 'Module c' });
+    writeFileSync(join(dir, 'site', 'modules', '03-c.json'), '{}');
+    expect(await siteProgress(dir, plan)).toEqual({ done: 3, total: 3, current: null });
+    expect(await siteProgress(dir, null)).toBeNull();
+  });
+});
+
+describe('progression pendant une génération', () => {
+  it('publie un événement run.progress quand l\'agent écrit des modules', async () => {
+    const t = setup(async (req) => {
+      mkdirSync(join(req.workspaceDir, 'site', 'modules'), { recursive: true });
+      writeFileSync(join(req.workspaceDir, 'site', 'modules', '01-m1.json'), '{}');
+      await new Promise((r) => setTimeout(r, 300));
+      return { kind: 'failed', code: 'X', message: 'arrêt du test' };
+    });
+    const plan = { modules: ['m1', 'm2'].map((id) => ({ id, title: `T-${id}`, objective: '', prerequisites: [], sources: [], activities: [] })) };
+    t.repos.projects.setState(t.project.id, 'plan_a_valider');
+    const r = t.repos.runs.enqueue({ projectId: t.project.id, step: 'generation', provider: 'codex', input: { approvedPlan: plan } });
+    await tick(t.deps);
+    expect(t.repos.events.latest(r.id, 'run.progress')?.payload).toEqual({ done: 1, total: 2, current: 'T-m2' });
+  });
+});
 
 describe('worker', () => {
   it('échoue explicitement une tâche dont le connecteur n\'est pas configuré (aucun faux succès)', async () => {
