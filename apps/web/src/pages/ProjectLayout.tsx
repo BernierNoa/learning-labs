@@ -9,6 +9,7 @@ import { LearnStep } from './LearnStep';
 import { PlanStep } from './PlanStep';
 import { CreationStep } from './CreationStep';
 import { SiteStep } from './SiteStep';
+import { ProviderPicker } from './ProviderPicker';
 
 export function ProjectLayout() {
   const { id = '' } = useParams();
@@ -58,6 +59,7 @@ export function ProjectLayout() {
         </div>
       </header>
       {msg && <ErrorBox message={msg} />}
+      <ProviderPicker />
 
       <section className={`next-card ${ready ? 'next-card--ready' : ''}`} aria-label="Prochaine étape">
         <div>

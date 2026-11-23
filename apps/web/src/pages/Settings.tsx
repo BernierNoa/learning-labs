@@ -2,6 +2,7 @@ import { api } from '../api';
 import { useAsync } from '../hooks';
 import { formatBytes } from '../labels';
 import { ErrorBox, Loading } from '../ui';
+import { ProviderPicker } from './ProviderPicker';
 
 export function Settings() {
   const { data: s, error, loading } = useAsync(api.settings, []);
@@ -26,6 +27,7 @@ export function Settings() {
             </dl>
           </div>
           <div className="card"><h3>Connecteurs d’agents</h3>
+            <ProviderPicker />
             <ul className="list">
               {s.connectors.map((c) => (
                 <li key={c.id}><strong>{c.label}</strong><span className={`badge ${c.available ? '' : 'err'}`}>{c.available ? 'Disponible' : c.reason ?? 'Indisponible'}</span></li>))}

@@ -509,3 +509,9 @@ fieldset { border-radius: 12px; border-color: var(--border); background: var(--s
 .progress-steps li[data-done] .step-dot, .progress-steps li[data-done][aria-current="step"] .step-dot { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
 .progress-steps li[data-done] { color: var(--text); }
 @media (max-width: 720px) { .toolbar { margin-top: 10px; } }
+
+/* Choix de l'agent IA */
+.provider-picker { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 0 0 20px; }
+.provider-picker label { font-weight: 600; }
+.provider-picker select { min-height: 40px; width: min(100%, 22rem); }
+.provider-picker .hint { flex-basis: 100%; }
