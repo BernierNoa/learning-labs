@@ -155,5 +155,9 @@ describe('garde-fou des outils agy', () => {
   });
   it('les règles de permission n\'autorisent ni commande ni navigateur', () => {
     expect(antigravitySettings(ws, skill)).not.toMatch(/command|browser|url/);
+    // Jokers inopérants dans un espace de travail de confiance : il faut des chemins de dossier exacts.
+    const allow = (JSON.parse(antigravitySettings(ws, skill)) as { permissions: { allow: string[] } }).permissions.allow;
+    expect(allow).toEqual([`write_file(${ws})`, `read_file(${ws})`, `read_file(${skill})`]);
+    expect(allow.join()).not.toContain('*');
   });
 });

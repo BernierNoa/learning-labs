@@ -41,8 +41,10 @@ process.stdin.on('data', (d) => { raw += d; }).on('end', () => {
 export function antigravitySettings(workspaceDir: string, skillDir: string): string {
   return JSON.stringify({
     toolPermission: 'request-review',
-    // Seules les actions « read_file » et « write_file » existent côté permissions (les autres noms d'outils sont ignorés avec un avertissement).
-    permissions: { allow: [`write_file(${workspaceDir}/**)`, `read_file(${workspaceDir}/**)`, `read_file(${skillDir}/**)`] },
+    // Syntaxe des règles d'agy : action(chemin absolu), un dossier vaut pour tout son contenu. Les jokers (`/**`) ne fonctionnent PAS dans un
+    // espace de travail de confiance : l'écriture est alors refusée d'office en mode non interactif (seul /tmp est autorisé sans règle).
+    // Seules les actions « read_file » et « write_file » existent côté permissions.
+    permissions: { allow: [`write_file(${workspaceDir})`, `read_file(${workspaceDir})`, `read_file(${skillDir})`] },
   });
 }
 
