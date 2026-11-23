@@ -1,4 +1,4 @@
-import { mkdir, readdir } from 'node:fs/promises';
+import { mkdir, readdir, readFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { ConnectorNotConfiguredError, publishSiteFiles, validateSite, type AdapterRegistry, type AgentAdapter, type AgentContext, type AgentEventSink, type AgentOutcome, type AgentStartRequest } from '@learning-labs/agent-adapters';
 import { CONNECTOR_NOT_CONFIGURED_MESSAGE, type Course, type PlanContent, type PlatformConfig, type ProfileDto, type RunDto } from '@learning-labs/contracts';
@@ -56,6 +56,11 @@ export async function siteProgress(workspaceDir: string, plan: AgentContext['cur
   if (modules.length === 0) return null;
   const files = await readdir(join(workspaceDir, 'site', 'modules')).catch(() => [] as string[]);
   const written = new Set(files.filter((f) => /^\d{2,}-.+\.json$/.test(f)).map((f) => f.slice(f.indexOf('-') + 1, -'.json'.length)));
+  // Après le contrôle de la plateforme, les modules sont assemblés dans course.json et le dossier modules/ disparaît.
+  const assembled = await readFile(join(workspaceDir, 'site', 'course.json'), 'utf8').then((t) => {
+    try { return (JSON.parse(t) as { modules?: { id?: string }[] }).modules ?? []; } catch { return []; } // fichier en cours d'écriture
+  }, () => []);
+  for (const m of assembled) if (typeof m?.id === 'string') written.add(m.id);
   const done = modules.filter((m) => written.has(m.id)).length;
   return { done, total: modules.length, current: modules.find((m) => !written.has(m.id))?.title ?? null };
 }

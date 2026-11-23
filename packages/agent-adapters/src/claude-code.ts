@@ -27,6 +27,10 @@ export async function lookupUser(name: string, passwdPath = '/etc/passwd'): Prom
 }
 
 const SITE_REPAIR_ATTEMPTS = 2;
+type FixKind = 'noresult' | 'event' | 'contract' | 'site';
+type Fix = { kind: FixKind; prompt: string; failure: AgentOutcome; exhausted: (corrections: number) => AgentOutcome };
+/** Corrections maximales par type de défaut (dans la même session de l'agent). */
+const MAX_FIXES: Record<FixKind, number> = { noresult: 1, event: 1, contract: 2, site: SITE_REPAIR_ATTEMPTS };
 export const CLAUDE_SUPPORTED_STEPS: readonly RunStep[] = ['analyse', 'plan', 'generation'];
 
 export type ClaudeCodeOptions = {
@@ -175,41 +179,54 @@ export class ClaudeCodeAdapter implements AgentAdapter {
 
   private sessions = new Map<string, string>();
 
-  /** Lance l'agent ; pour un site, contrôle le dossier produit et relance l'agent (même session) avec la liste des erreurs. */
+  /**
+   * Lance l'agent, puis contrôle CHAQUE sortie (initiale ou corrigée) et relance l'agent dans la même session avec la liste précise des défauts :
+   * fin sans résultat, ligne d'événement invalide, résultat non conforme au contrat, site refusé. Chaque défaut a un nombre de corrections borné ;
+   * au-delà, la tâche échoue avec le dernier défaut constaté. Ainsi aucune sortie non contrôlée n'atteint la plateforme.
+   */
   private async execute(req: AgentStartRequest, sink: AgentEventSink, sessionId: string | null, answers: AgentResumeRequest['newAnswers']): Promise<AgentOutcome> {
     let outcome = await this.executeOnce(req, sink, sessionId, answers);
-    // Fin sans résultat ni question (oubli fréquent) : une relance dans la même session suffit en général.
-    const session0 = this.sessions.get(req.runId) ?? sessionId;
-    if (outcome.kind === 'failed' && outcome.code === 'NO_RESULT' && session0) {
-      outcome = await this.executeOnce(req, sink, session0, [], noResultPrompt(req.step));
-    }
-    // Ligne d'événement invalide (JSON mal formé, schéma non respecté) : l'agent la corrige dans la même session, en l'ajoutant à la fin du fichier.
-    const session2 = this.sessions.get(req.runId) ?? sessionId;
-    if (outcome.kind === 'failed' && outcome.code === 'PROTOCOL_ERROR' && outcome.message.startsWith('événement invalide') && session2) {
-      outcome = await this.executeOnce(req, sink, session2, [], eventRepairPrompt(outcome.message));
-    }
-    // Résultat non conforme au contrat (ex. résumé trop long) : une correction dans la même session évite d'échouer pour un détail de forme.
-    const session1 = this.sessions.get(req.runId) ?? sessionId;
-    if (outcome.kind === 'completed' && session1) {
-      const parsed = runResultSchema.safeParse(outcome.result);
-      if (!parsed.success) {
-        outcome = await this.executeOnce(req, sink, session1, [], contractPrompt(parsed.error.issues.map((i) => `${i.path.join('.') || 'résultat'} : ${i.message}`)));
-      }
-    }
     const planModuleIds = (req.context.currentPlan?.modules ?? []).map((m) => m.id);
-    for (let attempt = 1; attempt <= SITE_REPAIR_ATTEMPTS + 1; attempt++) {
-      const site = outcome.kind === 'completed' && req.step === 'generation' ? (outcome.result as { site?: { dir?: string } } | null)?.site : undefined;
-      if (!site?.dir || !/^[A-Za-z0-9_-]{1,40}$/.test(site.dir)) return outcome;
-      const check = await validateSite(join(req.workspaceDir, site.dir), { skillDir: await this.skillDir(), planModuleIds });
-      if (check.ok) return outcome;
-      if (attempt > SITE_REPAIR_ATTEMPTS) {
-        return { kind: 'failed', code: 'INVALID_SITE', message: `Site refusé après ${SITE_REPAIR_ATTEMPTS} correction(s) : ${check.errors.slice(0, 6).join(' | ').slice(0, 1500)}` };
-      }
+    const used: Record<FixKind, number> = { noresult: 0, event: 0, contract: 0, site: 0 };
+    for (;;) {
+      const fix = await this.diagnose(req, outcome, planModuleIds);
+      if (!fix) return outcome;
       const session = this.sessions.get(req.runId) ?? sessionId;
-      if (!session) return { kind: 'failed', code: 'INVALID_SITE', message: `Site refusé : ${check.errors.slice(0, 6).join(' | ').slice(0, 1500)}` };
-      outcome = await this.executeOnce(req, sink, session, [], repairPrompt(check.errors, site.dir));
+      if (used[fix.kind] >= MAX_FIXES[fix.kind] || !session) return used[fix.kind] > 0 ? fix.exhausted(used[fix.kind]) : fix.failure;
+      used[fix.kind]++;
+      outcome = await this.executeOnce(req, sink, session, [], fix.prompt);
     }
-    return outcome;
+  }
+
+  /** Défaut à corriger dans la sortie de l'agent, ou null si elle est exploitable telle quelle. */
+  private async diagnose(req: AgentStartRequest, outcome: AgentOutcome, planModuleIds: string[]): Promise<Fix | null> {
+    if (outcome.kind === 'failed') {
+      if (outcome.code === 'NO_RESULT') return { kind: 'noresult', prompt: noResultPrompt(req.step), failure: outcome, exhausted: () => outcome };
+      if (outcome.code === 'PROTOCOL_ERROR' && outcome.message.startsWith('événement invalide')) {
+        return { kind: 'event', prompt: eventRepairPrompt(outcome.message), failure: outcome, exhausted: () => outcome };
+      }
+      return null;
+    }
+    if (outcome.kind !== 'completed') return null;
+
+    outcome.result = normalizeResult(outcome.result);
+    const parsed = runResultSchema.safeParse(outcome.result);
+    if (!parsed.success) {
+      const issues = parsed.error.issues.map((i) => `${i.path.join('.') || 'résultat'} : ${i.message}`);
+      const failure: AgentOutcome = { kind: 'failed', code: 'CONTRACT_VIOLATION', message: `Résultat non conforme au contrat : ${issues.slice(0, 6).join('; ').slice(0, 1500)}` };
+      return { kind: 'contract', prompt: contractPrompt(issues), failure, exhausted: () => failure };
+    }
+
+    const dir = req.step === 'generation' ? parsed.data.site?.dir : undefined;
+    if (!dir) return null;
+    const check = await validateSite(join(req.workspaceDir, dir), { skillDir: await this.skillDir(), planModuleIds });
+    if (check.ok) return null;
+    const detail = check.errors.slice(0, 6).join(' | ').slice(0, 1500);
+    return {
+      kind: 'site', prompt: repairPrompt(check.errors, dir),
+      failure: { kind: 'failed', code: 'INVALID_SITE', message: `Site refusé : ${detail}` },
+      exhausted: (n) => ({ kind: 'failed', code: 'INVALID_SITE', message: `Site refusé après ${n} correction(s) : ${detail}` }),
+    };
   }
 
   async skillDir(): Promise<string> {
@@ -406,6 +423,17 @@ export function buildPrompt(req: Pick<AgentStartRequest, 'step' | 'guide' | 'con
   ].filter(Boolean).join('\n');
 }
 
+/**
+ * Tolérance de lecture : `validation.checks` écrit comme une liste de phrases devient `{name, passed: true}`.
+ * Sans danger : le schéma exige toujours `validation.passed === true`, et le site est de toute façon contrôlé par la plateforme.
+ */
+export function normalizeResult(raw: unknown): unknown {
+  const validation = (raw as { validation?: { checks?: unknown } } | null)?.validation;
+  if (!validation || !Array.isArray(validation.checks) || !validation.checks.some((c) => typeof c === 'string')) return raw;
+  const checks = validation.checks.map((c) => typeof c === 'string' ? { name: c.trim().slice(0, 200) || 'contrôle', passed: true } : c);
+  return { ...(raw as object), validation: { ...validation, checks } };
+}
+
 /** Relance quand une ligne d'`events.jsonl` est invalide. Les lignes déjà prises en compte ne sont pas relues : la correction s'ajoute à la fin. */
 export function eventRepairPrompt(error: string): string {
   return [
@@ -437,8 +465,8 @@ export function continuationNote(previousAgent: string): string {
 /** Consigne de reprise quand le contrôle du site a échoué. */
 export function repairPrompt(errors: string[], dir: string): string {
   return [
-    `Le contrôle de \`${dir}/\` a échoué. Corrige uniquement ces erreurs dans les fichiers du site, sans refaire ce qui est valide :`,
+    `Le contrôle de \`${dir}/\` a échoué. Corrige uniquement ces erreurs dans les fichiers du site, sans refaire ce qui est valide. Note : la plateforme a déjà assemblé les modules dans \`${dir}/course.json\` (champ \`modules\`, le dossier \`modules/\` n'existe plus) : corrige directement là, ne recrée pas \`modules/\` et garde les mêmes identifiants de module.`,
     ...errors.slice(0, 40).map((e) => `- ${e}`),
-    `Puis réécris result.json avec {"summary":"…","validation":{"passed":true,"checks":[…]},"site":{"dir":"${dir}"}}. Termine par un bref accusé de réception.`,
+    `Puis réécris result.json avec {"summary":"…","validation":{"passed":true,"checks":[{"name":"…","passed":true}]},"site":{"dir":"${dir}"}} (checks : une liste d'OBJETS {name, passed}, pas de simples phrases). Termine par un bref accusé de réception.`,
   ].join('\n');
 }

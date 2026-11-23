@@ -1,14 +1,14 @@
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync, existsSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
-import { loadPlatformConfig, type AgentEvent } from '@learning-labs/contracts';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { loadPlatformConfig, runResultSchema, type AgentEvent } from '@learning-labs/contracts';
 import { FAKE_CLAUDE_SCRIPT as FAKE } from '../src/testing';
-import { ClaudeCodeAdapter, buildPrompt, lookupUser, type AgentEventSink, type AgentStartRequest } from '../src';
+import { ClaudeCodeAdapter, buildPrompt, lookupUser, normalizeResult, type AgentEventSink, type AgentStartRequest } from '../src';
 
 const dirs: string[] = [];
 const tmp = () => { const d = mkdtempSync(join(tmpdir(), 'll-cc-')); dirs.push(d); return d; };
-afterEach(() => { for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }); });
+afterEach(() => { vi.unstubAllEnvs(); for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }); });
 
 
 function setup(extra: Record<string, string> = {}, env: Record<string, string> = {}) {
@@ -135,6 +135,53 @@ describe('ClaudeCodeAdapter', () => {
     expect(await t.adapter.start(t.req, t.sink)).toMatchObject({ kind: 'completed', result: { summary: 'court' } });
     expect(readFileSync(join(t.workspaceDir, 'args.txt'), 'utf8')).toContain('--resume');
     expect(buildPrompt({ step: 'analyse', guide: { version: null, digest: null } }, false)).toContain('3000 caractères');
+  });
+
+  describe('contrôle de chaque sortie (génération de site)', () => {
+    /** Faux skill : starter minimal et validateur qui refuse un theme.css contenant « BAD ». */
+    function siteSetup(scenario: string) {
+      const t = setup({ FAKE_SCENARIO: scenario });
+      const skill = join(t.root, 'home', '.claude', 'skills', 'build-learning-sites');
+      mkdirSync(join(skill, 'assets', 'starter'), { recursive: true }); mkdirSync(join(skill, 'scripts'), { recursive: true });
+      writeFileSync(join(skill, 'SKILL.md'), '# skill');
+      writeFileSync(join(skill, 'assets', 'starter', 'index.html'), '<!doctype html><title>x</title>');
+      writeFileSync(join(skill, 'assets', 'starter', 'course.json'), '{"title":"T","modules":[]}');
+      writeFileSync(join(skill, 'scripts', 'validate_course.py'), [
+        'import json, sys, pathlib',
+        "css = pathlib.Path(sys.argv[1]).parent / 'theme.css'",
+        "bad = css.exists() and 'BAD' in css.read_text()",
+        "print(json.dumps({'errors': ['theme.css : BAD']}) if bad else '{}'); sys.exit(1 if bad else 0)", ''].join('\n'));
+      vi.stubEnv('HOME', join(t.root, 'home'));
+      const plan = { modules: [{ id: 'm1', title: 'M1', objective: '', prerequisites: [], sources: [], activities: [] }] };
+      return { ...t, req: { ...t.req, step: 'generation' as const, context: { ...t.req.context, currentPlan: plan } } };
+    }
+    const passes = (dir: string) => Number(readFileSync(join(dir, 'n.txt'), 'utf8'));
+
+    it('répare le site puis accepte un résultat dont les checks sont des phrases (cas réel agy)', async () => {
+      const t = siteSetup('site-flow');
+      expect(await t.adapter.start(t.req, t.sink)).toMatchObject({ kind: 'completed', result: { validation: { checks: [{ name: 'contrôle a', passed: true }, { name: 'contrôle b', passed: true }] } } });
+      expect(passes(t.workspaceDir)).toBe(2);
+    });
+
+    it('revérifie le contrat APRÈS la réparation du site (résumé trop long corrigé à la passe suivante)', async () => {
+      const t = siteSetup('site-flow-long');
+      expect(await t.adapter.start(t.req, t.sink)).toMatchObject({ kind: 'completed', result: { summary: 'site' } });
+      expect(passes(t.workspaceDir)).toBe(3);
+    });
+
+    it('échoue avec le défaut constaté quand le site reste refusé après les corrections permises', async () => {
+      const t = siteSetup('site-flow');
+      writeFileSync(join(t.root, 'home', '.claude', 'skills', 'build-learning-sites', 'scripts', 'validate_course.py'), 'import json; print(json.dumps({"errors": ["toujours refusé"]})); raise SystemExit(1)\n');
+      expect(await t.adapter.start(t.req, t.sink)).toMatchObject({ kind: 'failed', code: 'INVALID_SITE', message: expect.stringContaining('après 2 correction(s) : toujours refusé') });
+      expect(passes(t.workspaceDir)).toBe(3);
+    });
+  });
+
+  it('normalise les checks en phrases sans masquer un résultat réellement invalide', () => {
+    expect(normalizeResult({ validation: { passed: true, checks: ['a', { name: 'b', passed: false }] } })).toEqual({ validation: { passed: true, checks: [{ name: 'a', passed: true }, { name: 'b', passed: false }] } });
+    expect(runResultSchema.safeParse(normalizeResult({ summary: 's', validation: { passed: false, checks: ['a'] } })).success).toBe(false);
+    expect(normalizeResult(null)).toBeNull();
+    expect(normalizeResult({ summary: 's' })).toEqual({ summary: 's' });
   });
 
   it('donne à l\'agent le chemin exact de chaque document dans context.json', async () => {

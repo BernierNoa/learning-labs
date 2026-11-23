@@ -87,6 +87,13 @@ describe('progression de la génération', () => {
     writeFileSync(join(dir, 'site', 'modules', '03-c.json'), '{}');
     expect(await siteProgress(dir, plan)).toEqual({ done: 3, total: 3, current: null });
     expect(await siteProgress(dir, null)).toBeNull();
+    // Après le contrôle, la plateforme assemble les modules dans course.json et supprime modules/ : la progression ne retombe pas à 0.
+    const assembled = mkdtempSync(join(tmpdir(), 'll-prog-')); dirs.push(assembled);
+    mkdirSync(join(assembled, 'site'), { recursive: true });
+    writeFileSync(join(assembled, 'site', 'course.json'), JSON.stringify({ modules: [{ id: 'a' }, { id: 'b' }] }));
+    expect(await siteProgress(assembled, plan)).toEqual({ done: 2, total: 3, current: 'Module c' });
+    writeFileSync(join(assembled, 'site', 'course.json'), '{ pas du json');
+    expect(await siteProgress(assembled, plan)).toEqual({ done: 0, total: 3, current: 'Module a' });
   });
 });
 

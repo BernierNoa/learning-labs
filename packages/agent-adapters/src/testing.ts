@@ -37,6 +37,13 @@ fs.writeFileSync('args.txt', JSON.stringify(a));
 const ok = { summary: 'analyse faite', validation: { passed: true, checks: [{ name: 'lecture', passed: true }] }, artifacts: [] };
 const q = { type: 'question.requested', payload: { questionId: 'q1', kind: 'texte_libre', prompt: 'Objectif ?', options: [] } };
 if (sc === 'bad-json-once') { if (a.includes('--resume')) fs.appendFileSync('events.jsonl', JSON.stringify(q) + '\\n'); else { fs.appendFileSync('events.jsonl', '{"type":"question.requested","payload":{"questionId":"q1"\\n'); fs.writeFileSync('result.json', JSON.stringify(ok)); } }
+else if (sc === 'site-flow' || sc === 'site-flow-long') {
+  const n = fs.existsSync('n.txt') ? Number(fs.readFileSync('n.txt', 'utf8')) + 1 : 1; fs.writeFileSync('n.txt', String(n));
+  const res = (extra) => fs.writeFileSync('result.json', JSON.stringify({ summary: 'site', validation: { passed: true, checks: ['contrôle a', 'contrôle b'] }, site: { dir: 'site' }, ...extra }));
+  if (n === 1) { fs.mkdirSync('site/modules', { recursive: true }); fs.writeFileSync('site/modules/01-m1.json', '{"id":"m1"}'); fs.writeFileSync('site/theme.css', 'BAD'); res({}); }
+  else if (n === 2) { fs.writeFileSync('site/theme.css', 'ok'); res(sc === 'site-flow-long' ? { summary: 'x'.repeat(6000) } : {}); }
+  else res({});
+}
 else if (sc === 'long-summary-once') { fs.writeFileSync('result.json', JSON.stringify({ ...ok, summary: a.includes('--resume') ? 'court' : 'x'.repeat(6000) })); }
 else if (sc === 'forgot-once') { if (a.includes('--resume')) fs.writeFileSync('result.json', JSON.stringify(ok)); }
 else if (sc === 'complete') { fs.writeFileSync('result.json', JSON.stringify(ok)); }
