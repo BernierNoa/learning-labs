@@ -1,11 +1,11 @@
 import { existsSync } from 'node:fs';
 import { mkdtemp, mkdir, writeFile, symlink, cp, readFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { assembleCourse, checkSiteBundle, scanText, validateSite } from '../src/site-bundle';
 
-const SKILL = process.env.SKILL_DIR ?? '/home/learning-labs/.claude/skills/build-learning-sites';
+const SKILL = process.env.SKILL_DIR ?? join(homedir(), '.claude', 'skills', 'build-learning-sites');
 const STARTER = join(SKILL, 'assets', 'starter');
 
 async function seeded() {

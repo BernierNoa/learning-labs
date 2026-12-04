@@ -1,4 +1,5 @@
 import { existsSync, readdirSync, readFileSync, writeFileSync, mkdirSync, cpSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { loadPlatformConfig, ConfigError, type PlanContent } from '@learning-labs/contracts';
@@ -454,7 +455,7 @@ describe('création du parcours', () => {
   });
 });
 
-const SKILL_DIR = process.env.SKILL_DIR ?? '/home/learning-labs/.claude/skills/build-learning-sites';
+const SKILL_DIR = process.env.SKILL_DIR ?? join(homedir(), '.claude', 'skills', 'build-learning-sites');
 
 describe.skipIf(!existsSync(join(SKILL_DIR, 'assets', 'starter')))('site statique généré par le skill', () => {
   it('contrôle, stocke et sert le site avec une politique stricte ; refuse un site non conforme', async () => {
