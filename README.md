@@ -1,29 +1,68 @@
 # Learning Labs
 
-Plateforme qui transforme des cours et des documents en sites d'apprentissage personnalisés.
-Learning Labs transforme un profil d’apprentissage et des documents en parcours interactif. Claude Code réalise l’analyse, propose le plan pédagogique et génère une première version du site. Chaque étape demande une validation dans le projet.
+[![CI](https://github.com/BernierNoa/learning-labs/actions/workflows/ci.yml/badge.svg)](https://github.com/BernierNoa/learning-labs/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+![Node >= 22.13](https://img.shields.io/badge/Node-%E2%89%A5%2022.13-339933)
+![TypeScript](https://img.shields.io/badge/TypeScript-5.7-3178C6)
+
+Plateforme web auto-hébergée qui transforme des cours et documents (PDF, Markdown, texte) en **sites d'apprentissage interactifs personnalisés**, en orchestrant des agents IA confinés autour du skill [**Learning Site Studio (`build-learning-sites`)**](https://github.com/BernierNoa/learning-site-skills).
+
+Chaque étape clé (**analyse du profil → plan pédagogique → génération du site**) passe par un contrat de données validé et une approbation explicite de l'utilisateur.
+
+## Aperçu
+
+| Tableau de bord des projets | Parcours d'un projet |
+|---|---|
+| ![Tableau de bord Learning Labs](docs/images/accueil-desktop.png) | ![Vue projet Learning Labs](docs/images/projet-desktop.png) |
+
+## Comment ça marche
+
+1. **Documents & préférences** : dépôt de cours (PDF / Markdown / texte, vérifiés et stockés hors dossier public) et préférences d'apprentissage mémorisées par utilisateur.
+2. **Analyse IA & questions ciblées** : l'agent pose des questions structurées (affichées dans l'interface, pas dans un terminal) et propose un profil pédagogique à valider.
+3. **Plan pédagogique versionné** : découpage en modules, objectifs, prérequis et activités avec détection automatique des cycles et conflits.
+4. **Génération & validation du site** : l'agent génère un site statique au format `build-learning-sites`, contrôlé statiquement (aucune ressource externe, `eval`, iframe ou lien symbolique), validé par `validate_course.py` avec boucle automatique de réparation, puis servi en aperçu protégé (CSP stricte).
+
+## Architecture
+
+```text
+Navigateur ──► apps/web (React + Vite)
+                 │  /api + SSE (événements en direct)
+                 ▼
+             apps/api (Fastify + serveur MCP) ──► SQLite (node:sqlite) ◄── apps/worker
+                 │                                                              │
+                 └─► DATA_DIR/documents (privé)        packages/agent-adapters ─┴─► Claude Code / Antigravity (agy)
+```
+
+- **Plateforme vs agents** : la plateforme possède l'état (projets, profil, questions, plans, tâches, versions). Les agents reçoivent un contexte explicite et émettent des événements structurés validés par Zod (`packages/contracts`).
+- **Multi-agents confinés & relais de quota** : prise en charge de **Claude Code** (outils fichiers uniquement, sans shell) et **Antigravity (`agy`)** (confiné par hook `PreToolUse` `agy-guard.mjs`), avec **relais automatique** vers un autre agent disponible lorsqu'un quota est atteint et **boucle de contrôle/réparation** sur chaque sortie.
+- **Serveur MCP** : un client Claude distant peut lire et piloter les projets via Streamable HTTP et jetons Bearer hachés (SHA-256). Voir [docs/mcp.md](docs/mcp.md).
+
+Détails complets : [docs/architecture.md](docs/architecture.md).
 
 ## Stack
 
 | Rôle | Technologie |
 |---|---|
-| Langage | TypeScript (npm workspaces, un seul `package-lock.json`) |
-| Interface | React + Vite (`apps/web`) |
-| API | Node.js + Fastify (`apps/api`) |
-| Base | SQLite intégré à Node (`node:sqlite`), migrations versionnées (`packages/database`) |
-| Worker | processus séparé (`apps/worker`) qui lit la file persistée dans SQLite |
-| Suivi des tâches | Server-Sent Events |
-| Contrats | schémas zod partagés (`packages/contracts`) |
-| Connecteurs IA | interface commune + adaptateurs désactivés (`packages/agent-adapters`) |
+| Monorepo | TypeScript (npm workspaces, un seul `package-lock.json`) |
+| Interface | React 18 + Vite (`apps/web`) |
+| API & MCP | Node.js ≥ 22.13 + Fastify 5 + `@modelcontextprotocol/sdk` (`apps/api`) |
+| Base de données | SQLite intégré à Node (`node:sqlite`, sans ORM), migrations versionnées (`packages/database`) |
+| Worker | processus dédié (`apps/worker`) sur file SQLite persistée (`BEGIN IMMEDIATE`, heartbeat, détection de tâches figées) |
+| Temps réel | Server-Sent Events (`/api/projects/:id/runs/:runId/events/stream`) |
+| Contrats | schémas Zod partagés (`packages/contracts`) |
+| Connecteurs IA | `ClaudeCodeAdapter`, `AntigravityAdapter` (`agy`), contrôle statique de bundle (`packages/agent-adapters`) |
 
 ## Prérequis
 
-- Node.js **≥ 22.13** (SQLite intégré ; Node affiche un avertissement « experimental » sans gravité)
-- npm ≥ 10
+- **Node.js ≥ 22.13** (`node:sqlite` intégré)
+- **npm ≥ 10**
+- **Python 3** (pour exécuter `validate_course.py` du skill lors de la génération de sites)
 
-## Installation et démarrage
+## Installation et démarrage rapide
 
 ```bash
+git clone https://github.com/BernierNoa/learning-labs.git
+cd learning-labs
 npm install
 cp .env.example .env        # optionnel : les valeurs par défaut fonctionnent en local
 npm run migrate             # crée/met à jour la base (data/learning-labs.sqlite)
@@ -38,8 +77,7 @@ npm run dev:worker
 npm run dev:web      # http://localhost:5173 (proxy /api vers l'API)
 ```
 
-> Un fichier `.env` à la racine est chargé automatiquement (les variables déjà définies dans l'environnement priment).
-> L'API et le worker appliquent les migrations au démarrage ; `npm run migrate` permet de le faire explicitement.
+> Un fichier `.env` à la racine est chargé automatiquement (les variables déjà définies dans l'environnement priment). L'API et le worker appliquent aussi les migrations au démarrage.
 
 Version construite :
 
@@ -53,89 +91,92 @@ npm run start:worker
 
 | Commande | Rôle |
 |---|---|
-| `npm run typecheck` | vérifie les types de tous les workspaces |
-| `npm test` | tests Vitest (base, API, worker) |
+| `npm run typecheck` | vérifie les types TypeScript de tous les workspaces |
+| `npm test` | exécute les tests Vitest (base, API, MCP, worker, connecteurs) |
 | `npm run build` | construit web + API + worker |
-| `npm run migrate` | applique les migrations |
-| `npm run token -- create\|list\|revoke` | jetons d'accès MCP |
+| `npm run migrate` | applique les migrations SQLite |
+| `npm run token -- create\|list\|revoke` | gère les jetons Bearer du serveur MCP |
 
-## Variables d'environnement
+## Activer les connecteurs IA
 
-Voir `.env.example` (aucun secret). Principales :
+Par défaut (`AGENT_PROVIDER=none`), la plateforme fonctionne en mode manuel et refuse explicitement (`409 Connecteur non configuré`) toute tâche IA.
 
-| Variable | Défaut | Rôle |
-|---|---|---|
-| `HOST`, `API_PORT` | `127.0.0.1`, `8787` | écoute de l'API |
-| `WEB_ORIGINS` | `http://localhost:5173,…` | origines autorisées (CORS + contrôle `Origin` des écritures) |
-| `DATA_DIR` | `./data` | base, documents, espaces de travail (hors dossier public) |
-| `DATABASE_PATH` | `$DATA_DIR/learning-labs.sqlite` | fichier SQLite |
-| `AUTH_MODE` | `dev` | `dev` (utilisateur local unique) ou `proxy` |
-| `PROXY_SHARED_SECRET`, `PROXY_USER_HEADER`, `PROXY_SECRET_HEADER`, `TRUSTED_PROXY_IPS` | — | mode proxy (voir `docs/architecture.md`) |
-| `MAX_UPLOAD_BYTES` | `26214400` (25 Mio) | taille max par fichier |
-| `MAX_DOCUMENTS_PER_PROJECT` | `50` | documents par projet |
-| `WORKER_POLL_MS`, `WORKER_HEARTBEAT_MS`, `RUN_STALE_AFTER_MS` | `2000`, `5000`, `30000` | file de tâches |
-| `AGENT_RUN_AS_USER`, `CLAUDE_BIN`, `WORKSPACES_DIR`, `AGENT_TIMEOUT_MS` | —, `claude`, `$DATA_DIR/workspaces`, 30 min | lancement de Claude Code sous un utilisateur non-root |
-| `AGENT_PROVIDER` | `none` | fournisseur par défaut : `none`, `codex`, `claude_code`, `antigravity` |
-| `AGENT_FALLBACK` | `1` | `1`/`0` : relais automatique vers un autre agent disponible quand le quota de l'agent est atteint |
-| `AGENT_ENABLED_PROVIDERS`, `ANTIGRAVITY_BIN` | —, `agy` | connecteurs supplémentaires activés (ex. `antigravity`) et chemin de la CLI `agy` |
-| `AGENT_SKILL_NAME`, `AGENT_SKILL_SOURCE` | `build-learning-sites`, `https://github.com/BernierNoa/learning-site-skills` | skill à vérifier / télécharger par l'agent au lancement |
-| `PEDAGOGY_GUIDE_PATH`, `PEDAGOGY_GUIDE_VERSION` | — | guide pédagogique futur (seule l'empreinte/version est enregistrée) |
+### Claude Code
 
-## Activer Claude Code pour la création du parcours
-
-Le connecteur lance `claude -p` en mode non interactif, sous un utilisateur **non-root**, dans un espace de travail isolé par exécution. L'agent écrit `events.jsonl` (questions, plan proposé…) et `result.json` ; la plateforme valide tout avec les schémas partagés. Outils autorisés : Read, Write, Edit, Glob, Grep, Skill (pas de shell).
+Le connecteur lance `claude -p` en mode non interactif sous un utilisateur **non-root**, dans un espace de travail isolé par exécution. Outils autorisés : `Read`, `Write`, `Edit`, `Glob`, `Grep`, `Skill` (aucun shell).
 
 ```bash
-# 1. une fois, en tant que l'utilisateur de l'agent (connexion interactive, impossible à automatiser) :
+# 1. Une fois, en tant que l'utilisateur dédié à l'agent :
 sudo -iu learning-labs claude login
-# 2. configuration (.env) :
+
+# 2. Dans .env :
 AGENT_PROVIDER=claude_code
 AGENT_RUN_AS_USER=learning-labs
 CLAUDE_BIN=/home/learning-labs/.local/bin/claude
 WORKSPACES_DIR=/var/lib/learning-labs/workspaces
-# 3. lancer le worker en root (il abaisse les privilèges pour l'agent) ou en tant que learning-labs.
 ```
 
-Skill : avant chaque tâche, le worker vérifie `~/.claude/skills/build-learning-sites/` de l'utilisateur de l'agent ; s'il manque, il le télécharge depuis `AGENT_SKILL_SOURCE` (clone git avec les identifiants GitHub **du worker**, jamais ceux de l'agent, le dépôt pouvant être privé). Le parcours prend en charge l’analyse, le plan et la génération. Une retouche du site produit une nouvelle version à examiner. Tant que Claude Code n'est pas connecté, les Réglages affichent la raison exacte.
+### Antigravity (`agy`)
+
+Ajouter `AGENT_ENABLED_PROVIDERS=antigravity` (et `ANTIGRAVITY_BIN` si `agy` n'est pas dans le `PATH`). La disponibilité est vérifiée via `agy models`. Chaque espace de travail reçoit un hook `PreToolUse` (`.agents/hooks.json`) limitant strictement les outils à la lecture/écriture dans l'espace de travail (hors `.agents`) et à la lecture du skill ; shell, web, navigateur et sous-agents sont refusés.
+
+Quand au moins deux agents sont disponibles, l'interface propose un sélecteur **Agent IA** et le relais automatique en cas de quota (`AGENT_FALLBACK=1`) passe la main au second agent en conservant l'avancement dans l'espace de travail.
+
+### Skill utilisé
+
+Avant chaque tâche, le worker vérifie la présence du skill `build-learning-sites` dans le dossier de l'agent ; s'il manque, il le télécharge depuis `AGENT_SKILL_SOURCE` (`https://github.com/BernierNoa/learning-site-skills` par défaut).
 
 ## Serveur MCP (Claude distant)
 
-Un Claude distant peut lire et piloter les projets via MCP (jeton Bearer, outils de lecture et d'écriture limitée, aucune suppression). Voir `docs/mcp.md` : création des jetons (`npm run token -- create --email …`), branchement (`claude mcp add --transport http …`), liste des outils et sécurité.
+Un Claude distant peut lire et piloter les projets via MCP (Streamable HTTP sans état, jeton Bearer, outils de lecture et d'écriture limitée, aucune suppression). Voir [docs/mcp.md](docs/mcp.md).
 
-## Authentification
+## Variables d'environnement principales
 
-Usage actuel : **une seule personne**. En développement (`AUTH_MODE=dev`), tu es un utilisateur local unique, sans connexion ; les en-têtes d'identité sont ignorés. Garde `HOST=127.0.0.1`.
-`NODE_ENV=production` **refuse de démarrer** avec `AUTH_MODE=dev`, et le mode `proxy` exige `PROXY_SHARED_SECRET`.
+Voir [.env.example](.env.example) (aucun secret).
 
-## Fonctions opérationnelles
+| Variable | Défaut | Rôle |
+|---|---|---|
+| `HOST`, `API_PORT` | `127.0.0.1`, `8787` | écoute de l'API |
+| `WEB_ORIGINS` | `http://localhost:5173,…` | origines autorisées (CORS + contrôle `Origin` anti-CSRF) |
+| `DATA_DIR`, `DATABASE_PATH` | `./data` | base SQLite, documents, espaces de travail (hors dossier public) |
+| `AUTH_MODE` | `dev` | `dev` (local unique, refusé si `NODE_ENV=production`) ou `proxy` |
+| `PROXY_SHARED_SECRET`, `PROXY_USER_HEADER`, `PROXY_SECRET_HEADER`, `TRUSTED_PROXY_IPS` | — | authentification par reverse proxy de confiance |
+| `AGENT_PROVIDER`, `AGENT_ENABLED_PROVIDERS`, `AGENT_FALLBACK` | `none`, —, `1` | fournisseur par défaut (`none`, `claude_code`, `antigravity`, `codex`), connecteurs supplémentaires, relais quota |
+| `AGENT_RUN_AS_USER`, `CLAUDE_BIN`, `ANTIGRAVITY_BIN`, `WORKSPACES_DIR`, `AGENT_TIMEOUT_MS` | — | exécution confinée sous utilisateur non-root |
+| `AGENT_SKILL_NAME`, `AGENT_SKILL_SOURCE` | `build-learning-sites`, `…/learning-site-skills` | skill pédagogique chargé par l'agent |
 
-- Projets : création, lecture, modification, archivage / désarchivage.
-- Documents : dépôt (bouton + glisser-déposer), liste, suppression ; PDF / Markdown / texte uniquement, SHA-256, noms internes générés, aucun accès public aux originaux.
-- Profil pédagogique : enregistrement automatique en brouillon, retrouvé après actualisation ; hypothèses IA stockées à part.
-- Questions / réponses persistées (choix unique, multiple, texte libre).
-- Plan pédagogique manuel versionné (modules, objectifs, prérequis, sources, activités ; détection de conflits et de cycles).
-- File de tâches SQLite : réservation atomique, une tâche active par projet, battement de vie, détection des tâches interrompues, annulation, journal d'événements numérotés, SSE (`/api/projects/:id/runs/:runId/events/stream`).
-- Reprise : quand toutes les questions d'une tâche sont répondues, elle repart dans la file et le worker appelle `adapter.resume` avec les réponses.
-- Interface : événements en direct (SSE), annulation de tâche, désarchivage.
-- Réglages et état des connecteurs (jamais de secret ni de chemin serveur exposé).
-- Depuis le projet, **Créer mon parcours avec l’IA** lance le suivi des trois étapes. Valider le profil déclenche le plan. Valider le plan déclenche la génération d’un aperçu interactif privé.
-- Le site validé est disponible dans **Aperçu du site**. Les exercices à choix donnent un retour et un corrigé. Les exercices ouverts proposent des critères d’auto-évaluation. Les retouches créent une nouvelle version à valider.
-- Refus explicite `409 Connecteur non configuré` pour toute fonction nécessitant l'agent quand aucun connecteur n’est disponible.
+Modèles de déploiement (systemd, nginx, production) : [deploy/README.md](deploy/README.md).
 
-## À implémenter
+## État et limites connues
 
-- Adaptateur Codex et étapes autonomes de prototypage et de vérification.
-- Extraction du contenu des documents (états d'analyse).
-- Publication publique.
-- Progression d'apprentissage côté site publié (tables et dépôt prêts, pas d'API).
-- Authentification multi-utilisateur réelle.
+**Opérationnel :**
+- Gestion de projets (création, édition, archivage) et dépôt de documents (PDF/Markdown/texte, SHA-256, stockage isolé).
+- Profil pédagogique persisté (préférences utilisateur réutilisées entre projets + hypothèses IA séparées) et questions/réponses interactives.
+- Plan pédagogique manuel ou généré par IA, versionné avec détection de cycles et conflits.
+- File de tâches SQLite résiliente, suivi temps réel SSE, annulation et reprise après réponses utilisateur.
+- Génération de sites statiques au format `build-learning-sites`, contrôle statique + `validate_course.py` + boucle de réparation + aperçu intégré.
+- Connecteurs **Claude Code** et **Antigravity (`agy`)**, sélecteur d'agent et relais automatique sur quota.
+- Serveur MCP avec jetons Bearer hachés.
 
-Architecture : `docs/architecture.md`. Exemples de déploiement (non installés) : `deploy/`.
+**À venir / limites :**
+- Usage prévu **mono-utilisateur** derrière un reverse proxy authentifié ; les sites générés s'exécutent actuellement sur la même origine (à isoler via origine dédiée ou `iframe sandbox` avant tout usage multi-utilisateur).
+- Adaptateur Codex non implémenté (`UnconfiguredAdapter`).
+- Publication publique des sites générés et API de progression côté serveur.
+- Extraction dédiée du contenu des PDF côté plateforme (les PDF sont transmis directement à l'agent).
 
-## Utiliser Antigravity (`agy`) à la place de Claude Code
+## Sécurité, licence et contribution
 
-Ajouter `AGENT_ENABLED_PROVIDERS=antigravity` (et `ANTIGRAVITY_BIN` si `agy` n'est pas dans le `PATH` de l'utilisateur de l'agent), puis redémarrer l'API et le worker (la migration 0007 élargit `runs.provider`). Le connecteur n'est disponible que si `agy` est installé **et connecté** pour `AGENT_RUN_AS_USER` : la disponibilité est testée avec `agy models`, qui échoue tant que l'utilisateur n'est pas connecté (se connecter en lançant `agy` sans argument). Quand au moins deux agents sont disponibles, la page « Créer mon parcours avec l'IA » propose un sélecteur « Agent IA » (choix mémorisé dans le navigateur) ; sinon le fournisseur par défaut est utilisé. Le choix est enregistré dans chaque tâche (`provider`).
+- Licence : [MIT](LICENSE) (polices auto-hébergées Instrument Sans / Serif sous licence SIL OFL 1.1 dans `apps/web/src/fonts/`).
+- Sécurité : voir [SECURITY.md](SECURITY.md).
+- Contribution : voir [CONTRIBUTING.md](CONTRIBUTING.md).
 
-Le skill est cherché dans `~/.gemini/config/skills/build-learning-sites/` ; s'il manque, il est repris de `~/.claude/skills/` (ou `~/.codex/skills/`), sinon téléchargé depuis `AGENT_SKILL_SOURCE`.
+---
 
-Confinement : `agy` n'a pas d'option pour limiter ses outils et les droits globaux de l'utilisateur s'appliquent aussi en mode non interactif. Chaque espace de travail reçoit donc un hook `PreToolUse` (`.agents/hooks.json`) qui n'autorise que lire et écrire des fichiers : écriture limitée à l'espace de travail (hors `.agents`), lecture en plus du dossier du skill ; shell, web, navigateur et sous-agents sont refusés. Voir `docs/architecture.md`.
+## English (short)
+
+**Learning Labs** is a self-hosted web platform (TypeScript, React, Fastify, Node 22 native `node:sqlite`, background worker, SSE, MCP server) that turns course documents (PDF, Markdown, text) into personalized interactive learning websites powered by the [**Learning Site Studio (`build-learning-sites`)**](https://github.com/BernierNoa/learning-site-skills) skill.
+
+- **Human-in-the-loop workflow**: document upload → AI profile analysis & targeted questions → versioned curriculum plan → static interactive site generation, static security/bundle checks, Python validator loop, and protected preview.
+- **Confined multi-agent execution**: supports **Claude Code** (no shell) and **Antigravity (`agy`)** (confined via `PreToolUse` hook), with automatic quota fallback between providers and strict Zod contract validation.
+- **MCP server**: stateless Streamable HTTP endpoint with SHA-256 hashed Bearer tokens for remote AI clients.
+- **Scope & limits**: built for single-user self-hosting behind an authenticated reverse proxy (`AUTH_MODE=dev` is blocked in production). MIT licensed.

@@ -88,8 +88,18 @@ describe('ClaudeCodeAdapter', () => {
     expect(await none.adapter.start(none.req, none.sink)).toMatchObject({ kind: 'failed', code: 'NO_RESULT' });
   });
 
+function seedMinimalSkill(root: string) {
+  const home = join(root, 'home');
+  const starter = join(home, '.claude', 'skills', 'build-learning-sites', 'assets', 'starter');
+  mkdirSync(starter, { recursive: true });
+  writeFileSync(join(starter, 'index.html'), '<!doctype html><title>x</title>');
+  writeFileSync(join(starter, 'course.json'), '{"title":"T","modules":[]}');
+  vi.stubEnv('HOME', home);
+}
+
   it('indexe les modules de la version précédente sans les dupliquer dans le contexte', async () => {
     const t = setup({ FAKE_SCENARIO: 'complete' });
+    seedMinimalSkill(t.root);
     const module = {
       moduleId: 'm1', lessons: [{ title: 'Leçon', paragraphs: ['Exemple'] }], activities: [], recap: 'Synthèse',
     };
@@ -108,9 +118,11 @@ describe('ClaudeCodeAdapter', () => {
 
   it('récupère le résultat écrit avant la limite de quota lors de la génération', async () => {
     const t = setup({ FAKE_SCENARIO: 'quota' });
+    seedMinimalSkill(t.root);
     expect(await t.adapter.start({ ...t.req, step: 'generation' }, t.sink)).toMatchObject({ kind: 'completed' });
     expect(await t.adapter.start(t.req, t.sink)).toMatchObject({ kind: 'failed', code: 'QUOTA_EXCEEDED' });
     const empty = setup({ FAKE_SCENARIO: 'quota-nothing' });
+    seedMinimalSkill(empty.root);
     expect(await empty.adapter.start({ ...empty.req, step: 'generation' }, empty.sink)).toMatchObject({ kind: 'failed', code: 'QUOTA_EXCEEDED' });
     expect(await setup({ FAKE_SCENARIO: 'fail' }).adapter.start(t.req, t.sink)).toMatchObject({ kind: 'failed', code: 'AGENT_ERROR' });
   });
