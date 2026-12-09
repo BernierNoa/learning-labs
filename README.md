@@ -126,6 +126,8 @@ Quand au moins deux agents sont disponibles, l'interface propose un sélecteur *
 
 Avant chaque tâche, le worker vérifie la présence du skill `build-learning-sites` dans le dossier de l'agent ; s'il manque, il le télécharge depuis `AGENT_SKILL_SOURCE` (`https://github.com/BernierNoa/learning-site-skills` par défaut).
 
+Pour voir ce que produit ce skill, un parcours complet généré de bout en bout est consultable en ligne : [**Python, ligne par ligne**](https://berniernoa.github.io/learning-site-skills/demo/) (3 modules, 20 questions, exécution pas à pas de code).
+
 ## Serveur MCP (Claude distant)
 
 Un Claude distant peut lire et piloter les projets via MCP (Streamable HTTP sans état, jeton Bearer, outils de lecture et d'écriture limitée, aucune suppression). Voir [docs/mcp.md](docs/mcp.md).
@@ -175,6 +177,8 @@ Modèles de déploiement (systemd, nginx, production) : [deploy/README.md](deplo
 ## English (short)
 
 **Learning Labs** is a self-hosted web platform (TypeScript, React, Fastify, Node 22 native `node:sqlite`, background worker, SSE, MCP server) that turns course documents (PDF, Markdown, text) into personalized interactive learning websites powered by the [**Learning Site Studio (`build-learning-sites`)**](https://github.com/BernierNoa/learning-site-skills) skill.
+
+**Live example of the skill's output**: [Python, line by line](https://berniernoa.github.io/learning-site-skills/demo/) (3 modules, 20 questions, step-by-step code tracing).
 
 - **Human-in-the-loop workflow**: document upload → AI profile analysis & targeted questions → versioned curriculum plan → static interactive site generation, static security/bundle checks, Python validator loop, and protected preview.
 - **Confined multi-agent execution**: supports **Claude Code** (no shell) and **Antigravity (`agy`)** (confined via `PreToolUse` hook), with automatic quota fallback between providers and strict Zod contract validation.
