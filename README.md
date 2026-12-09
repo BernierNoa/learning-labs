@@ -5,7 +5,7 @@
 ![Node >= 22.13](https://img.shields.io/badge/Node-%E2%89%A5%2022.13-339933)
 ![TypeScript](https://img.shields.io/badge/TypeScript-5.7-3178C6)
 
-Plateforme web auto-hébergée qui transforme des cours et documents (PDF, Markdown, texte) en **sites d'apprentissage interactifs personnalisés**, en orchestrant des agents IA confinés autour du skill [**Learning Site Studio (`build-learning-sites`)**](https://github.com/BernierNoa/learning-site-skills).
+Plateforme web auto-hébergée qui transforme des cours et documents (PDF, Markdown, texte) en **sites d'apprentissage interactifs personnalisés**, en orchestrant des agents IA confinés autour du skill [**Learning Site Skills (`build-learning-sites`)**](https://github.com/BernierNoa/learning-site-skills).
 
 Chaque étape clé (**analyse du profil → plan pédagogique → génération du site**) passe par un contrat de données validé et une approbation explicite de l'utilisateur.
 
@@ -176,7 +176,7 @@ Modèles de déploiement (systemd, nginx, production) : [deploy/README.md](deplo
 
 ## English (short)
 
-**Learning Labs** is a self-hosted web platform (TypeScript, React, Fastify, Node 22 native `node:sqlite`, background worker, SSE, MCP server) that turns course documents (PDF, Markdown, text) into personalized interactive learning websites powered by the [**Learning Site Studio (`build-learning-sites`)**](https://github.com/BernierNoa/learning-site-skills) skill.
+**Learning Labs** is a self-hosted web platform (TypeScript, React, Fastify, Node 22 native `node:sqlite`, background worker, SSE, MCP server) that turns course documents (PDF, Markdown, text) into personalized interactive learning websites powered by the [**Learning Site Skills (`build-learning-sites`)**](https://github.com/BernierNoa/learning-site-skills) skill.
 
 **Live example of the skill's output**: [Python, line by line](https://berniernoa.github.io/learning-site-skills/demo/) (3 modules, 20 questions, step-by-step code tracing).
 
